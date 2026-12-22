@@ -39,7 +39,7 @@
         <PackageVersion Include="Shouldly" Version="4.3.0" />
 
         <!-- Samples -->
-        <PackageVersion Include="NodaTime" Version="3.3.4" />
+        <PackageVersion Include="NodaTime" Version="3.3.7" />
 
         <!-- Benchmarks -->
         <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
