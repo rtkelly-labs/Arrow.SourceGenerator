@@ -51,13 +51,11 @@ internal static class ConstructorBinder
         var best = usable.Where(candidate => candidate.Bound.Count == most).ToList();
         if (best.Count > 1)
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    DiagnosticDescriptors.AmbiguousConstructor,
-                    location,
-                    type.Name,
-                    most.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                )
+            diagnostics.Report(
+                DiagnosticDescriptors.AmbiguousConstructor,
+                location,
+                type.Name,
+                most.ToString(System.Globalization.CultureInfo.InvariantCulture)
             );
             return null;
         }
@@ -109,25 +107,17 @@ internal static class ConstructorBinder
         );
         if (!hasParameterless)
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    DiagnosticDescriptors.NoUsableConstructor,
-                    location,
-                    type.Name
-                )
-            );
+            diagnostics.Report(DiagnosticDescriptors.NoUsableConstructor, location, type.Name);
             return;
         }
 
         foreach (CollectedMember member in members.Where(m => !m.Model.IsAssignable))
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    DiagnosticDescriptors.MemberNotMaterialisable,
-                    LocationInfo.From(member.Symbol.Locations.FirstOrDefault()),
-                    member.Model.Name,
-                    type.Name
-                )
+            diagnostics.Report(
+                DiagnosticDescriptors.MemberNotMaterialisable,
+                member.Symbol,
+                member.Model.Name,
+                type.Name
             );
         }
     }

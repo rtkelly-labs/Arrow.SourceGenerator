@@ -41,7 +41,23 @@ namespace Golden.@namespace
             public static global::Apache.Arrow.RecordBatch ToRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.@namespace.Outer.KeywordAndEscaping> rows)
             {
                 if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
-                return BuildRecordBatch(rows, rows.Count);
+                int count = rows.Count;
+                var columns = new global::Apache.Arrow.IArrowArray[3];
+                try
+                {
+                    columns[0] = BuildColumn_class(rows, count);
+                    columns[1] = BuildColumn_event(rows, count);
+                    columns[2] = BuildColumn_Plain(rows, count);
+                    return new global::Apache.Arrow.RecordBatch(Schema, columns, count);
+                }
+                catch
+                {
+                    foreach (var column in columns)
+                    {
+                        column?.Dispose();
+                    }
+                    throw;
+                }
             }
 
             /// <summary>
@@ -68,36 +84,16 @@ namespace Golden.@namespace
                     chunk.Add(row);
                     if (chunk.Count == batchSize)
                     {
-                        batch = BuildRecordBatch(chunk, chunk.Count);
+                        batch = ToRecordBatch(chunk);
                         chunk.Clear();
                         yield return batch;
                     }
                 }
                 if (chunk.Count > 0)
                 {
-                    batch = BuildRecordBatch(chunk, chunk.Count);
+                    batch = ToRecordBatch(chunk);
                     chunk.Clear();
                     yield return batch;
-                }
-            }
-
-            private static global::Apache.Arrow.RecordBatch BuildRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.@namespace.Outer.KeywordAndEscaping> rows, int count)
-            {
-                var columns = new global::Apache.Arrow.IArrowArray[3];
-                try
-                {
-                    columns[0] = BuildColumn_class(rows, count);
-                    columns[1] = BuildColumn_event(rows, count);
-                    columns[2] = BuildColumn_Plain(rows, count);
-                    return new global::Apache.Arrow.RecordBatch(Schema, columns, count);
-                }
-                catch
-                {
-                    foreach (var column in columns)
-                    {
-                        column?.Dispose();
-                    }
-                    throw;
                 }
             }
 
@@ -172,7 +168,19 @@ namespace Golden.@namespace
             public static global::Golden.@namespace.Outer.KeywordAndEscaping[] FromRecordBatch(global::Apache.Arrow.RecordBatch batch)
             {
                 if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
-                return ReadRecordBatch(batch);
+                int[] ordinals = ResolveColumns(batch);
+                var c0 = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[0]);
+                global::System.ReadOnlySpan<int> v0 = c0.Values;
+                var c1 = (global::Apache.Arrow.StringArray)batch.Column(ordinals[1]);
+                var c2 = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[2]);
+                global::System.ReadOnlySpan<long> v2 = c2.Values;
+                int length = batch.Length;
+                var rows = new global::Golden.@namespace.Outer.KeywordAndEscaping[length];
+                for (int i = 0; i < length; i++)
+                {
+                    rows[i] = new global::Golden.@namespace.Outer.KeywordAndEscaping(v0[i], c1.IsNull(i) ? null : c1.GetString(i)!, v2[i]);
+                }
+                return rows;
             }
 
             /// <summary>
@@ -191,28 +199,11 @@ namespace Golden.@namespace
                 foreach (var batch in batches)
                 {
                     if (batch is null) throw new global::System.ArgumentException("The batch sequence contains a null batch.", nameof(batches));
-                    foreach (var row in ReadRecordBatch(batch))
+                    foreach (var row in FromRecordBatch(batch))
                     {
                         yield return row;
                     }
                 }
-            }
-
-            private static global::Golden.@namespace.Outer.KeywordAndEscaping[] ReadRecordBatch(global::Apache.Arrow.RecordBatch batch)
-            {
-                int[] ordinals = ResolveColumns(batch);
-                var c0 = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[0]);
-                global::System.ReadOnlySpan<int> v0 = c0.Values;
-                var c1 = (global::Apache.Arrow.StringArray)batch.Column(ordinals[1]);
-                var c2 = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[2]);
-                global::System.ReadOnlySpan<long> v2 = c2.Values;
-                int length = batch.Length;
-                var rows = new global::Golden.@namespace.Outer.KeywordAndEscaping[length];
-                for (int i = 0; i < length; i++)
-                {
-                    rows[i] = new global::Golden.@namespace.Outer.KeywordAndEscaping(v0[i], c1.IsNull(i) ? null : c1.GetString(i)!, v2[i]);
-                }
-                return rows;
             }
 
             /// <summary>
@@ -233,8 +224,7 @@ namespace Golden.@namespace
                         global::Apache.Arrow.IArrowArray column = batch.Column(index);
                         string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int32, "Int32")
                             ?? CheckFixedWidth(column, sizeof(int))
-                            ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                            ;
+                            ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                         if (problem is not null) AddError(ref errors, "quote\"back\\slash", problem);
                     }
                 }
@@ -247,8 +237,7 @@ namespace Golden.@namespace
                     {
                         global::Apache.Arrow.IArrowArray column = batch.Column(index);
                         string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.String, "Utf8")
-                            ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column)
-                            ;
+                            ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column);
                         if (problem is not null) AddError(ref errors, "new\nline <xml> & */", problem);
                     }
                 }
@@ -262,8 +251,7 @@ namespace Golden.@namespace
                         global::Apache.Arrow.IArrowArray column = batch.Column(index);
                         string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int64, "Int64")
                             ?? CheckFixedWidth(column, sizeof(long))
-                            ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                            ;
+                            ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                         if (problem is not null) AddError(ref errors, "unicode-é-中", problem);
                     }
                 }
@@ -360,6 +348,8 @@ namespace Golden.@namespace
                 string? problem = CheckValidity(data);
                 if (problem is not null) return problem;
                 if (data.Buffers.Length < 3) return "is missing its offset or value buffer";
+                // The Arrow format lets an array with no rows omit its offsets.
+                if (data.Length == 0 && data.Buffers[1].IsEmpty) return null;
                 long slots = (long)data.Offset + data.Length + 1;
                 if (data.Buffers[1].Length < slots * 4) return "has an offset buffer shorter than its length";
                 global::System.ReadOnlySpan<int> offsets = array.ValueOffsets;
@@ -375,9 +365,9 @@ namespace Golden.@namespace
                 return null;
             }
 
-            private static global::System.IO.InvalidDataException OutOfRange(int row, string field, string clrType, global::System.Exception? inner = null)
+            private static global::System.IO.InvalidDataException OutOfRange(int row, string field, string clrType)
             {
-                return new global::System.IO.InvalidDataException("Row " + row + ": the value in Arrow field '" + field + "' is outside the range of " + clrType + ".", inner);
+                return new global::System.IO.InvalidDataException("Row " + row + ": the value in Arrow field '" + field + "' is outside the range of " + clrType + ".");
             }
         }
     }
