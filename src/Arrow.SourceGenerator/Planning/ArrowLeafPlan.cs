@@ -71,19 +71,6 @@ internal enum ConversionStrategy
     GuidBigEndian,
 }
 
-/// <summary>How nulls reach the validity bitmap.</summary>
-internal enum NullStrategy
-{
-    /// <summary>The field is non-nullable; a null reference at write time is an error.</summary>
-    Required,
-
-    /// <summary>A <see cref="System.Nullable{T}"/> member.</summary>
-    NullableValue,
-
-    /// <summary>A nullable (or nullable-oblivious) reference member.</summary>
-    NullableReference,
-}
-
 /// <summary>
 /// Every resolved decision for one leaf field, as data. Emitters branch on these enums; they do not
 /// re-derive a mapping from CLR types or thread loose strings and booleans.

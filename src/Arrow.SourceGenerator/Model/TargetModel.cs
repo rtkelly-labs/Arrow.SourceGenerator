@@ -24,6 +24,9 @@ internal sealed record TargetModel(
     /// <summary>The companion type's simple name: <c>{Name}Arrow</c>.</summary>
     public string CompanionName => Name + "Arrow";
 
+    /// <summary>The typed view's simple name: <c>{Name}ArrowView</c>.</summary>
+    public string ViewName => Name + "ArrowView";
+
     public bool IsValueType => Kind is TargetKind.Struct or TargetKind.RecordStruct;
 }
 
@@ -63,11 +66,9 @@ internal sealed record MemberModel(
 internal sealed record MemberAnnotations(
     int? DecimalPrecision,
     int? DecimalScale,
-    AdapterModel? ExplicitAdapter = null
+    AdapterModel? ExplicitAdapter
 )
 {
-    public static MemberAnnotations None { get; } = new(null, null);
-
     public bool HasDecimal => DecimalPrecision.HasValue;
 }
 
@@ -128,10 +129,7 @@ internal enum ClrTypeKind
 /// <param name="AdapterType">The adapter class, <c>global::</c>-qualified.</param>
 /// <param name="Domain">The adapted CLR type.</param>
 /// <param name="Surrogate">The storage type the value is converted to and mapped through.</param>
-internal sealed record AdapterModel(string AdapterType, TypeRef Domain, TypeRef Surrogate)
-{
-    public string DomainType => Domain.FullyQualifiedName;
-}
+internal sealed record AdapterModel(string AdapterType, TypeRef Domain, TypeRef Surrogate);
 
 /// <summary>An assembly-level registration and the precedence tier it came from.</summary>
 /// <param name="Adapter">The adapter.</param>
