@@ -94,9 +94,10 @@ public sealed class GeneratedApiSurfaceTests
             .ShouldBe(GeneratedApiSurface.CreateBaseline(backwards));
     }
 
-    [Fact]
-    public void AVisibleMemberWithNoBaselineFormFailsInsteadOfGoingUnrecorded() =>
-        Should.Throw<NotSupportedException>(() =>
-            GeneratedApiSurface.CreateBaseline("public class A { public int Field; }")
-        );
+    [Theory]
+    [InlineData("public class A { public int Field; }")]
+    [InlineData("public interface I { int Get(); }")]
+    [InlineData("public record R(int Id);")]
+    public void AVisibleMemberWithNoBaselineFormFailsInsteadOfGoingUnrecorded(string source) =>
+        Should.Throw<NotSupportedException>(() => GeneratedApiSurface.CreateBaseline(source));
 }

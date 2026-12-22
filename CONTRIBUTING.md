@@ -58,7 +58,8 @@ Dependent work lands as a GitHub native stack: the bottom pull request targets `
 above targets the branch of the one below, and every layer has its own green CI.
 
 - **Link** the chain with `gh stack link <bottom> ... <top>` (pull request numbers).
-- **Keep layers linear.** Edit the layer that owns a change, then `gh stack rebase --upstack`.
+- **Keep layers linear.** Edit the layer that owns a change, then `gh stack rebase --upstack`
+  and `gh stack push`.
 - **Merge** with `gh stack merge <top> --squash --yes`. `gh pr merge` and auto-merge are refused
   for stacked pull requests.
 
