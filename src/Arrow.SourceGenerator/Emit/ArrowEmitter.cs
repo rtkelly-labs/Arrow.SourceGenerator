@@ -42,6 +42,8 @@ internal static class ArrowEmitter
         }
 
         EmitCompanion(writer, plan);
+        writer.Line();
+        TypedViewEmitter.EmitViewType(writer, plan);
 
         while (scopes.Count > 0)
         {
@@ -72,6 +74,8 @@ internal static class ArrowEmitter
             ToRecordBatchEmitter.Emit(writer, plan);
             writer.Line();
             FromRecordBatchEmitter.Emit(writer, plan);
+            writer.Line();
+            TypedViewEmitter.EmitFactory(writer, plan);
             HelperEmitter.Emit(writer, plan);
         }
     }

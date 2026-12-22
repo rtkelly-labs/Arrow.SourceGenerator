@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Arrow.SourceGenerator.Diagnostics;
+using Arrow.SourceGenerator.Emit;
 using Arrow.SourceGenerator.Model;
 using Arrow.SourceGenerator.Parsing;
 
@@ -32,7 +33,17 @@ internal static class EmissionPlanner
         foreach (MemberModel member in model.Members)
         {
             LocationInfo? site = parse.Sites.First(s => s.MemberName == member.Name).Location;
-            if (
+            if (TypedViewEmitter.IsReserved(member.Name, model))
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.ReservedMemberName,
+                    site,
+                    member.Name,
+                    model.Name,
+                    model.ViewName
+                );
+            }
+            else if (
                 DecimalProblem(member, member.Type, out int precision, out int scale) is { } problem
             )
             {

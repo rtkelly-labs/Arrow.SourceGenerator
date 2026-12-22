@@ -166,21 +166,25 @@ internal static class TargetParser
 
         INamespaceOrTypeSymbol scope =
             (INamespaceOrTypeSymbol?)type.ContainingType ?? type.ContainingNamespace;
-        string companion = type.Name + "Arrow";
-        // Only a non-generic declaration can conflict: C# lets OrderArrow and OrderArrow<T> share a
-        // declaration space, so a generic namesake is no collision with the arity-zero companion.
-        bool taken = scope
-            .GetMembers(companion)
-            .Any(symbol => symbol is not INamedTypeSymbol { Arity: > 0 });
-        if (taken)
+        foreach (string generated in new[] { type.Name + "Arrow", type.Name + "ArrowView" })
         {
-            diagnostics.Report(
-                DiagnosticDescriptors.CompanionNameCollision,
-                location,
-                type.Name,
-                companion
-            );
-            return false;
+            // Only a non-generic declaration can conflict: C# lets OrderArrow and OrderArrow<T>
+            // share a declaration space, so a generic namesake is no collision with the arity-zero
+            // generated type.
+            if (
+                scope
+                    .GetMembers(generated)
+                    .Any(symbol => symbol is not INamedTypeSymbol { Arity: > 0 })
+            )
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.CompanionNameCollision,
+                    location,
+                    type.Name,
+                    generated
+                );
+                return false;
+            }
         }
 
         return true;

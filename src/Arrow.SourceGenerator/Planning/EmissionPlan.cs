@@ -12,6 +12,9 @@ internal sealed record EmissionPlan(TargetModel Target, EquatableArray<FieldPlan
     /// <summary>The model type as written in generated code, <c>global::</c>-qualified.</summary>
     public string ModelType => Target.FullyQualifiedName;
 
+    /// <summary>The companion type, <c>global::</c>-qualified so that no member can shadow it.</summary>
+    public string CompanionType => ModelType + "Arrow";
+
     /// <summary>The model type as a <c>cref</c>.</summary>
     public string ModelCref => $"<see cref=\"{ModelType}\"/>";
 }
