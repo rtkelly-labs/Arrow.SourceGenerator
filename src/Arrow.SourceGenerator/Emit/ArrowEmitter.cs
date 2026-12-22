@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Arrow.SourceGenerator.Model;
+using Arrow.SourceGenerator.Planning;
 
 namespace Arrow.SourceGenerator.Emit;
 
@@ -11,11 +12,12 @@ internal static class ArrowEmitter
 {
     public const string HintSuffix = ".Arrow.g.cs";
 
-    public static string HintName(TargetModel model) =>
-        SourceNames.HintName(model.HintIdentity, HintSuffix);
+    public static string HintName(EmissionPlan plan) =>
+        SourceNames.HintName(plan.Target.HintIdentity, HintSuffix);
 
-    public static string Emit(TargetModel model)
+    public static string Emit(EmissionPlan plan)
     {
+        TargetModel model = plan.Target;
         var writer = new SourceWriter();
         writer.Lines(
             """
@@ -39,7 +41,7 @@ internal static class ArrowEmitter
             );
         }
 
-        EmitCompanion(writer, model);
+        EmitCompanion(writer, plan);
 
         while (scopes.Count > 0)
         {
@@ -49,12 +51,13 @@ internal static class ArrowEmitter
         return writer.ToString();
     }
 
-    private static void EmitCompanion(SourceWriter writer, TargetModel model)
+    private static void EmitCompanion(SourceWriter writer, EmissionPlan plan)
     {
+        TargetModel model = plan.Target;
         writer.Lines(
             $"""
             /// <summary>
-            /// Apache Arrow mapping generated for <see cref="{model.FullyQualifiedName}"/>.
+            /// Apache Arrow mapping generated for {plan.ModelCref}.
             /// </summary>
             """
         );
@@ -62,7 +65,10 @@ internal static class ArrowEmitter
             writer.Block(
                 $"{model.Accessibility} static partial class {SourceNames.Identifier(model.CompanionName)}"
             )
-        ) { }
+        )
+        {
+            SchemaEmitter.Emit(writer, plan);
+        }
     }
 
     private static string Keyword(TargetKind kind) =>

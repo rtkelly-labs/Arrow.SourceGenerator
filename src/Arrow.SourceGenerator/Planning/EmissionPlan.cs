@@ -1,0 +1,35 @@
+using Arrow.SourceGenerator.Emit;
+using Arrow.SourceGenerator.Model;
+
+namespace Arrow.SourceGenerator.Planning;
+
+/// <summary>
+/// The one immutable plan for a target. Schema, write, read and view emission all consume this
+/// same plan, which is what stops them drifting apart (docs/00-DESIGN-GOALS.md section 23).
+/// </summary>
+internal sealed record EmissionPlan(TargetModel Target, EquatableArray<FieldPlan> Fields)
+{
+    /// <summary>The model type as written in generated code, <c>global::</c>-qualified.</summary>
+    public string ModelType => Target.FullyQualifiedName;
+
+    /// <summary>The model type as a <c>cref</c>.</summary>
+    public string ModelCref => $"<see cref=\"{ModelType}\"/>";
+}
+
+/// <summary>One Arrow field, fully resolved.</summary>
+/// <param name="Ordinal">Position in the schema.</param>
+/// <param name="Member">The C# member the field maps.</param>
+/// <param name="Leaf">The resolved Arrow type and conversion.</param>
+internal sealed record FieldPlan(int Ordinal, MemberModel Member, ArrowLeafPlan Leaf)
+{
+    public bool IsNullable => Member.IsNullable;
+
+    /// <summary>The member as written in source (keyword-escaped).</summary>
+    public string MemberIdentifier => SourceNames.Identifier(Member.Name);
+
+    /// <summary>The Arrow field name as an escaped C# string literal.</summary>
+    public string FieldNameLiteral => SourceNames.StringLiteral(Member.FieldName);
+}
+
+/// <summary>What planning produced: the plan when emission can proceed, and diagnostics.</summary>
+internal sealed record PlanResult(EmissionPlan? Plan, EquatableArray<DiagnosticInfo> Diagnostics);
