@@ -119,7 +119,9 @@ internal static class GeneratedApiSurface
         {
             switch (member)
             {
-                case TypeDeclarationSyntax type:
+                // Interface members and positional parameters are public without saying so.
+                case TypeDeclarationSyntax { ParameterList: null } type
+                    when type is not InterfaceDeclarationSyntax:
                     string typeName = container + type.Identifier.Text + type.TypeParameterList;
                     TypeNames.Add(typeName);
                     Lines.Add(modifiers + typeName);
