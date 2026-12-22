@@ -28,7 +28,6 @@ internal static class MemberCollector
     {
         var positional = PositionalParameters(type);
         var slots = new List<IPropertySymbol>();
-        var slotByName = new Dictionary<string, int>(System.StringComparer.Ordinal);
         var ignoredRequired = new List<ISymbol>();
 
         foreach (INamedTypeSymbol level in HierarchyBaseFirst(type))
@@ -38,24 +37,25 @@ internal static class MemberCollector
                 switch (member)
                 {
                     case IPropertySymbol property when IsCandidate(property):
-                        if (IsIgnored(property, positional))
+                        int slot = slots.FindIndex(p => p.Name == property.Name);
+                        if (FindAttribute(property, positional, AttributeNames.Ignore) is not null)
                         {
-                            RemoveSlot(property.Name, slots, slotByName);
+                            if (slot >= 0)
+                            {
+                                slots.RemoveAt(slot);
+                            }
+
                             if (property.IsRequired)
                             {
                                 ignoredRequired.Add(property);
                             }
-
-                            continue;
                         }
-
-                        if (slotByName.TryGetValue(property.Name, out int index))
+                        else if (slot >= 0)
                         {
-                            slots[index] = property;
+                            slots[slot] = property;
                         }
                         else
                         {
-                            slotByName[property.Name] = slots.Count;
                             slots.Add(property);
                         }
 
@@ -76,15 +76,13 @@ internal static class MemberCollector
                             && !field.IsConst
                             && !field.IsImplicitlyDeclared
                             && field.DeclaredAccessibility == Accessibility.Public:
-                        if (!HasAttribute(field, AttributeNames.Ignore))
+                        if (FindAttribute(field, AttributeNames.Ignore) is null)
                         {
-                            diagnostics.Add(
-                                DiagnosticInfo.Create(
-                                    DiagnosticDescriptors.PublicFieldNotMapped,
-                                    LocationInfo.From(field.Locations.FirstOrDefault()),
-                                    field.Name,
-                                    type.Name
-                                )
+                            diagnostics.Report(
+                                DiagnosticDescriptors.PublicFieldNotMapped,
+                                field,
+                                field.Name,
+                                type.Name
                             );
                         }
 
@@ -95,31 +93,22 @@ internal static class MemberCollector
 
         foreach (ISymbol required in ignoredRequired)
         {
-            if (!slotByName.ContainsKey(required.Name))
+            if (!slots.Exists(slot => slot.Name == required.Name))
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.RequiredMemberNotMapped,
-                        LocationInfo.From(required.Locations.FirstOrDefault()),
-                        required.Name,
-                        type.Name
-                    )
+                diagnostics.Report(
+                    DiagnosticDescriptors.RequiredMemberNotMapped,
+                    required,
+                    required.Name,
+                    type.Name
                 );
             }
         }
 
         var collected = slots
-            .Select(
-                (property, declarationIndex) =>
-                    (
-                        Property: property,
-                        Column: ReadColumn(property, positional),
-                        DeclarationIndex: declarationIndex
-                    )
-            )
+            .Select(property => (Property: property, Column: ReadColumn(property, positional)))
+            // LINQ ordering is stable, so members with equal keys keep declaration order.
             .OrderBy(item => item.Column.Order.HasValue ? 0 : 1)
             .ThenBy(item => item.Column.Order ?? 0)
-            .ThenBy(item => item.DeclarationIndex)
             .Select(item => new CollectedMember(
                 CreateModel(
                     item.Property,
@@ -158,28 +147,6 @@ internal static class MemberCollector
         && property.DeclaredAccessibility == Accessibility.Public
         && property.GetMethod is { DeclaredAccessibility: Accessibility.Public };
 
-    private static void RemoveSlot(
-        string name,
-        List<IPropertySymbol> slots,
-        Dictionary<string, int> slotByName
-    )
-    {
-        if (!slotByName.TryGetValue(name, out int index))
-        {
-            return;
-        }
-
-        slots.RemoveAt(index);
-        slotByName.Remove(name);
-        foreach (string key in slotByName.Keys.ToList())
-        {
-            if (slotByName[key] > index)
-            {
-                slotByName[key]--;
-            }
-        }
-    }
-
     private static MemberModel CreateModel(
         IPropertySymbol property,
         string fieldName,
@@ -207,13 +174,11 @@ internal static class MemberCollector
         Dictionary<string, IParameterSymbol> positional
     )
     {
-        AttributeData? decimalAttribute =
-            FindAttribute(property, AttributeNames.Decimal)
-            ?? (
-                positional.TryGetValue(property.Name, out IParameterSymbol? parameter)
-                    ? FindAttribute(parameter, AttributeNames.Decimal)
-                    : null
-            );
+        AttributeData? decimalAttribute = FindAttribute(
+            property,
+            positional,
+            AttributeNames.Decimal
+        );
         if (decimalAttribute is not { ConstructorArguments.Length: 2 } found)
         {
             return MemberAnnotations.None;
@@ -246,14 +211,12 @@ internal static class MemberCollector
                 : null;
             if (problem is not null)
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.InvalidFieldName,
-                        LocationInfo.From(member.Symbol.Locations.FirstOrDefault()),
-                        member.Model.Name,
-                        member.Model.FieldName,
-                        problem
-                    )
+                diagnostics.Report(
+                    DiagnosticDescriptors.InvalidFieldName,
+                    member.Symbol,
+                    member.Model.Name,
+                    member.Model.FieldName,
+                    problem
                 );
             }
         }
@@ -264,13 +227,7 @@ internal static class MemberCollector
         Dictionary<string, IParameterSymbol> positional
     )
     {
-        AttributeData? column =
-            FindAttribute(property, AttributeNames.Column)
-            ?? (
-                positional.TryGetValue(property.Name, out IParameterSymbol? parameter)
-                    ? FindAttribute(parameter, AttributeNames.Column)
-                    : null
-            );
+        AttributeData? column = FindAttribute(property, positional, AttributeNames.Column);
         if (column is null)
         {
             return (null, null);
@@ -286,16 +243,6 @@ internal static class MemberCollector
             .FirstOrDefault();
         return (name, order);
     }
-
-    private static bool IsIgnored(
-        IPropertySymbol property,
-        Dictionary<string, IParameterSymbol> positional
-    ) =>
-        HasAttribute(property, AttributeNames.Ignore)
-        || (
-            positional.TryGetValue(property.Name, out IParameterSymbol? parameter)
-            && HasAttribute(parameter, AttributeNames.Ignore)
-        );
 
     /// <summary>
     /// Primary-constructor parameters of a positional record, by name. Attributes written in
@@ -329,8 +276,18 @@ internal static class MemberCollector
         return result;
     }
 
-    private static bool HasAttribute(ISymbol symbol, string fullName) =>
-        FindAttribute(symbol, fullName) is not null;
+    /// <summary>An attribute on the property or, for a positional member, on its parameter.</summary>
+    private static AttributeData? FindAttribute(
+        IPropertySymbol property,
+        Dictionary<string, IParameterSymbol> positional,
+        string fullName
+    ) =>
+        FindAttribute(property, fullName)
+        ?? (
+            positional.TryGetValue(property.Name, out IParameterSymbol? parameter)
+                ? FindAttribute(parameter, fullName)
+                : null
+        );
 
     /// <summary>
     /// The attribute on <paramref name="symbol"/>, or for a property override the nearest one on
