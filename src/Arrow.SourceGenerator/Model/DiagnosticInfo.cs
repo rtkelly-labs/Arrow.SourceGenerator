@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace Arrow.SourceGenerator.Model;
@@ -12,12 +14,6 @@ internal sealed record DiagnosticInfo(
     EquatableArray<string> MessageArgs
 )
 {
-    public static DiagnosticInfo Create(
-        DiagnosticDescriptor descriptor,
-        LocationInfo? location,
-        params string[] messageArgs
-    ) => new(descriptor, location, messageArgs.ToEquatableArray());
-
     public bool IsError => Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
 
     public Diagnostic ToDiagnostic() =>
@@ -25,5 +21,27 @@ internal sealed record DiagnosticInfo(
             Descriptor,
             Location?.ToLocation() ?? Microsoft.CodeAnalysis.Location.None,
             [.. MessageArgs]
+        );
+}
+
+internal static class DiagnosticListExtensions
+{
+    public static void Report(
+        this List<DiagnosticInfo> diagnostics,
+        DiagnosticDescriptor descriptor,
+        LocationInfo? location,
+        params string[] messageArgs
+    ) => diagnostics.Add(new(descriptor, location, messageArgs.ToEquatableArray()));
+
+    public static void Report(
+        this List<DiagnosticInfo> diagnostics,
+        DiagnosticDescriptor descriptor,
+        ISymbol symbol,
+        params string[] messageArgs
+    ) =>
+        diagnostics.Report(
+            descriptor,
+            LocationInfo.From(symbol.Locations.FirstOrDefault()),
+            messageArgs
         );
 }

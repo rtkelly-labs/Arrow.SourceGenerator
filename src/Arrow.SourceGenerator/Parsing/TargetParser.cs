@@ -18,11 +18,15 @@ internal sealed record ParseResult(TargetModel? Model, EquatableArray<Diagnostic
 /// </summary>
 internal static class TargetParser
 {
-    private static readonly SymbolDisplayFormat NamespaceFormat = new(
-        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
-        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
-        miscellaneousOptions: SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers
+    private static readonly SymbolDisplayFormat PlainNamespaceFormat = new(
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces
     );
+
+    /// <summary>A namespace as written in source, keyword segments escaped.</summary>
+    private static readonly SymbolDisplayFormat NamespaceFormat =
+        PlainNamespaceFormat.WithMiscellaneousOptions(
+            SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers
+        );
 
     /// <summary>
     /// Pipeline entry point. Returns <see langword="null"/> for every declaration of a type except
@@ -64,9 +68,7 @@ internal static class TargetParser
 
         if (members.Count == 0 && !diagnostics.Any(d => d.IsError))
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(DiagnosticDescriptors.NoMappedMembers, location, type.Name)
-            );
+            diagnostics.Report(DiagnosticDescriptors.NoMappedMembers, location, type.Name);
         }
 
         TargetModel? model =
@@ -131,45 +133,36 @@ internal static class TargetParser
 
         if (problem is not null)
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    DiagnosticDescriptors.UnsupportedTargetShape,
-                    location,
-                    type.Name,
-                    problem
-                )
+            diagnostics.Report(
+                DiagnosticDescriptors.UnsupportedTargetShape,
+                location,
+                type.Name,
+                problem
             );
             return false;
         }
 
         if (!IsPartial(type))
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(DiagnosticDescriptors.MustBePartial, location, type.Name)
-            );
+            diagnostics.Report(DiagnosticDescriptors.MustBePartial, location, type.Name);
             return false;
         }
 
-        ISymbol scope = (ISymbol?)type.ContainingType ?? type.ContainingNamespace;
+        INamespaceOrTypeSymbol scope =
+            (INamespaceOrTypeSymbol?)type.ContainingType ?? type.ContainingNamespace;
         string companion = type.Name + "Arrow";
         // Only a non-generic declaration can conflict: C# lets OrderArrow and OrderArrow<T> share a
         // declaration space, so a generic namesake is no collision with the arity-zero companion.
-        IEnumerable<ISymbol> namesakes = scope switch
-        {
-            INamespaceSymbol ns => ns.GetMembers(companion),
-            INamedTypeSymbol owner => owner.GetMembers(companion),
-            _ => Enumerable.Empty<ISymbol>(),
-        };
-        bool taken = namesakes.Any(symbol => symbol is not INamedTypeSymbol { Arity: > 0 });
+        bool taken = scope
+            .GetMembers(companion)
+            .Any(symbol => symbol is not INamedTypeSymbol { Arity: > 0 });
         if (taken)
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    DiagnosticDescriptors.CompanionNameCollision,
-                    location,
-                    type.Name,
-                    companion
-                )
+            diagnostics.Report(
+                DiagnosticDescriptors.CompanionNameCollision,
+                location,
+                type.Name,
+                companion
             );
             return false;
         }
@@ -193,25 +186,21 @@ internal static class TargetParser
             LocationInfo? location = LocationInfo.From(IdentifierLocation(outer));
             if (outer.TypeParameters.Length > 0)
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.UnsupportedTargetShape,
-                        LocationInfo.From(IdentifierLocation(type)),
-                        type.Name,
-                        $"its containing type '{outer.Name}' is generic, which is not supported"
-                    )
+                diagnostics.Report(
+                    DiagnosticDescriptors.UnsupportedTargetShape,
+                    LocationInfo.From(IdentifierLocation(type)),
+                    type.Name,
+                    $"its containing type '{outer.Name}' is generic, which is not supported"
                 );
                 shapeOk = false;
             }
             else if (!IsPartial(outer))
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.ContainingTypeMustBePartial,
-                        location,
-                        outer.Name,
-                        type.Name
-                    )
+                diagnostics.Report(
+                    DiagnosticDescriptors.ContainingTypeMustBePartial,
+                    location,
+                    outer.Name,
+                    type.Name
                 );
                 shapeOk = false;
             }
@@ -274,36 +263,8 @@ internal static class TargetParser
     /// type and its containers joined with <c>+</c>, exactly as the CLR names nested types. Two
     /// distinct types can never share it, which a flattened name (<c>A.BC</c> vs <c>AB.C</c>) could.
     /// </summary>
-    private static string HintIdentity(INamedTypeSymbol type)
-    {
-        var parts = new List<string>();
-        for (
-            INamedTypeSymbol? current = type;
-            current is not null;
-            current = current.ContainingType
-        )
-        {
-            parts.Insert(0, current.MetadataName);
-        }
-
-        for (
-            INamespaceSymbol ns = type.ContainingNamespace;
-            !ns.IsGlobalNamespace;
-            ns = ns.ContainingNamespace
-        )
-        {
-            parts.Insert(0, ns.MetadataName + ".");
-        }
-
-        // Namespace segments carry their trailing '.', type segments are joined by '+'.
-        var builder = new System.Text.StringBuilder();
-        for (int i = 0; i < parts.Count; i++)
-        {
-            bool previousIsType =
-                i > 0 && !parts[i - 1].EndsWith(".", System.StringComparison.Ordinal);
-            builder.Append(previousIsType ? "+" : "").Append(parts[i]);
-        }
-
-        return builder.ToString();
-    }
+    private static string HintIdentity(INamedTypeSymbol type) =>
+        type.ContainingType is { } outer ? $"{HintIdentity(outer)}+{type.MetadataName}"
+        : type.ContainingNamespace.IsGlobalNamespace ? type.MetadataName
+        : $"{type.ContainingNamespace.ToDisplayString(PlainNamespaceFormat)}.{type.MetadataName}";
 }

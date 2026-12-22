@@ -46,7 +46,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the Native AOT and package-consumptio
 ## Relationship to Parquet.SourceGenerator
 
 A separate product with a separate implementation. It reuses the *lessons* of
-[Parquet.SourceGenerator](https://github.com/rtkelly13/Parquet.SourceGenerator) — tests as ideas,
+[Parquet.SourceGenerator](https://github.com/rtkelly-labs/Parquet.SourceGenerator) — tests as ideas,
 bug repros, validation rules, API-governance techniques — not its code. The two interoperate
 through Apache.Arrow's `RecordBatch`, never through each other's generator assemblies.
 
