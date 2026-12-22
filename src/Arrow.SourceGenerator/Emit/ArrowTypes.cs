@@ -44,6 +44,12 @@ internal static class ArrowTypes
             _ => $"{Types}.{BaseName(leaf)}Type.Default",
         };
 
+    /// <summary>The concrete Apache.Arrow array class holding the field's values.</summary>
+    public static string ArrayClass(ArrowLeafPlan leaf) =>
+        leaf.Kind == ArrowLogicalKind.FixedSizeBinary16
+            ? $"{Arrow}.Arrays.FixedSizeBinaryArray"
+            : $"{Arrow}.{BaseName(leaf)}Array";
+
     /// <summary>Human-readable Arrow type for messages, e.g. <c>Decimal128(38, 18)</c>.</summary>
     public static string Describe(ArrowLeafPlan leaf) =>
         leaf.Kind switch
