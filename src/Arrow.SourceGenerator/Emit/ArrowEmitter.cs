@@ -67,15 +67,10 @@ internal static class ArrowEmitter
             )
         )
         {
-<<<<<<< HEAD
-            SchemaEmitter.Emit(writer, context);
-            writer.Line();
-            ToRecordBatchEmitter.Emit(writer, context);
-            writer.Line();
-            HelperEmitter.Emit(writer, context);
-=======
             SchemaEmitter.Emit(writer, plan);
->>>>>>> claude/parquet-sourcegenerator-equiv-0zjm8u-3-schema
+            writer.Line();
+            ToRecordBatchEmitter.Emit(writer, plan);
+            HelperEmitter.Emit(writer, plan);
         }
     }
 

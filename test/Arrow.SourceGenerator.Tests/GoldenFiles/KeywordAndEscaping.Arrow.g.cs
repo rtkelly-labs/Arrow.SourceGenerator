@@ -41,7 +41,23 @@ namespace Golden.@namespace
             public static global::Apache.Arrow.RecordBatch ToRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.@namespace.Outer.KeywordAndEscaping> rows)
             {
                 if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
-                return BuildRecordBatch(rows, rows.Count);
+                int count = rows.Count;
+                var columns = new global::Apache.Arrow.IArrowArray[3];
+                try
+                {
+                    columns[0] = BuildColumn_class(rows, count);
+                    columns[1] = BuildColumn_event(rows, count);
+                    columns[2] = BuildColumn_Plain(rows, count);
+                    return new global::Apache.Arrow.RecordBatch(Schema, columns, count);
+                }
+                catch
+                {
+                    foreach (var column in columns)
+                    {
+                        column?.Dispose();
+                    }
+                    throw;
+                }
             }
 
             /// <summary>
@@ -68,36 +84,16 @@ namespace Golden.@namespace
                     chunk.Add(row);
                     if (chunk.Count == batchSize)
                     {
-                        batch = BuildRecordBatch(chunk, chunk.Count);
+                        batch = ToRecordBatch(chunk);
                         chunk.Clear();
                         yield return batch;
                     }
                 }
                 if (chunk.Count > 0)
                 {
-                    batch = BuildRecordBatch(chunk, chunk.Count);
+                    batch = ToRecordBatch(chunk);
                     chunk.Clear();
                     yield return batch;
-                }
-            }
-
-            private static global::Apache.Arrow.RecordBatch BuildRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.@namespace.Outer.KeywordAndEscaping> rows, int count)
-            {
-                var columns = new global::Apache.Arrow.IArrowArray[3];
-                try
-                {
-                    columns[0] = BuildColumn_class(rows, count);
-                    columns[1] = BuildColumn_event(rows, count);
-                    columns[2] = BuildColumn_Plain(rows, count);
-                    return new global::Apache.Arrow.RecordBatch(Schema, columns, count);
-                }
-                catch
-                {
-                    foreach (var column in columns)
-                    {
-                        column?.Dispose();
-                    }
-                    throw;
                 }
             }
 

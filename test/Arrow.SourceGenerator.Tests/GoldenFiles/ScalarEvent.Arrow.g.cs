@@ -63,48 +63,7 @@ namespace Golden.Events
         public static global::Apache.Arrow.RecordBatch ToRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.Events.ScalarEvent> rows)
         {
             if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
-            return BuildRecordBatch(rows, rows.Count);
-        }
-
-        /// <summary>
-        /// Converts a sequence of <see cref="global::Golden.Events.ScalarEvent"/> into consecutive batches of at most
-        /// <paramref name="batchSize"/> rows. Lazy: each batch is built as it is requested, and
-        /// an empty sequence yields no batches.
-        /// </summary>
-        /// <param name="rows">The rows, enumerated once.</param>
-        /// <param name="batchSize">The maximum rows per batch; at least 1.</param>
-        /// <returns>Batches the caller owns and disposes.</returns>
-        public static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatches(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
-        {
-            if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
-            if (batchSize < 1) throw new global::System.ArgumentOutOfRangeException(nameof(batchSize), batchSize, "batchSize must be at least 1.");
-            return ToRecordBatchesIterator(rows, batchSize);
-        }
-
-        private static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatchesIterator(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
-        {
-            var chunk = new global::System.Collections.Generic.List<global::Golden.Events.ScalarEvent>(global::System.Math.Min(batchSize, 1024));
-            global::Apache.Arrow.RecordBatch batch;
-            foreach (var row in rows)
-            {
-                chunk.Add(row);
-                if (chunk.Count == batchSize)
-                {
-                    batch = BuildRecordBatch(chunk, chunk.Count);
-                    chunk.Clear();
-                    yield return batch;
-                }
-            }
-            if (chunk.Count > 0)
-            {
-                batch = BuildRecordBatch(chunk, chunk.Count);
-                chunk.Clear();
-                yield return batch;
-            }
-        }
-
-        private static global::Apache.Arrow.RecordBatch BuildRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.Events.ScalarEvent> rows, int count)
-        {
+            int count = rows.Count;
             var columns = new global::Apache.Arrow.IArrowArray[27];
             try
             {
@@ -144,6 +103,43 @@ namespace Golden.Events
                     column?.Dispose();
                 }
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Converts a sequence of <see cref="global::Golden.Events.ScalarEvent"/> into consecutive batches of at most
+        /// <paramref name="batchSize"/> rows. Lazy: each batch is built as it is requested, and
+        /// an empty sequence yields no batches.
+        /// </summary>
+        /// <param name="rows">The rows, enumerated once.</param>
+        /// <param name="batchSize">The maximum rows per batch; at least 1.</param>
+        /// <returns>Batches the caller owns and disposes.</returns>
+        public static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatches(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
+        {
+            if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
+            if (batchSize < 1) throw new global::System.ArgumentOutOfRangeException(nameof(batchSize), batchSize, "batchSize must be at least 1.");
+            return ToRecordBatchesIterator(rows, batchSize);
+        }
+
+        private static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatchesIterator(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
+        {
+            var chunk = new global::System.Collections.Generic.List<global::Golden.Events.ScalarEvent>(global::System.Math.Min(batchSize, 1024));
+            global::Apache.Arrow.RecordBatch batch;
+            foreach (var row in rows)
+            {
+                chunk.Add(row);
+                if (chunk.Count == batchSize)
+                {
+                    batch = ToRecordBatch(chunk);
+                    chunk.Clear();
+                    yield return batch;
+                }
+            }
+            if (chunk.Count > 0)
+            {
+                batch = ToRecordBatch(chunk);
+                chunk.Clear();
+                yield return batch;
             }
         }
 
@@ -716,15 +712,11 @@ namespace Golden.Events
 
         private static readonly byte[] GuidZeroBytes = new byte[16];
 
-        // Guid's in-memory layout stores its first three groups little-endian; Arrow (and
-        // RFC 4122, uuid.bytes, the arrow.uuid extension) use big-endian order throughout.
+        // Big-endian order throughout, as in RFC 4122, uuid.bytes and the arrow.uuid extension.
         private static void AppendGuidBigEndian(global::Apache.Arrow.ArrowBuffer.Builder<byte> values, global::System.Guid value)
         {
             global::System.Span<byte> bytes = stackalloc byte[16];
-            value.TryWriteBytes(bytes);
-            global::System.MemoryExtensions.Reverse(bytes.Slice(0, 4));
-            global::System.MemoryExtensions.Reverse(bytes.Slice(4, 2));
-            global::System.MemoryExtensions.Reverse(bytes.Slice(6, 2));
+            value.TryWriteBytes(bytes, bigEndian: true, out _);
             values.Append((global::System.ReadOnlySpan<byte>)bytes);
         }
 

@@ -14,113 +14,92 @@ internal static class HelperEmitter
     // Lets nullable flow analysis in the generated code see that a throw helper never returns.
     private const string DoesNotReturn = "[global::System.Diagnostics.CodeAnalysis.DoesNotReturn]";
 
-    public static void Emit(SourceWriter writer, EmissionContext context)
+    public static void Emit(SourceWriter writer, EmissionPlan plan)
     {
-        bool Uses(ConversionStrategy conversion) =>
-            context.Plan.Fields.Any(field => field.Leaf.Conversion == conversion);
+        string modelName = SourceNames.StringLiteral(plan.Target.Name);
 
-        if (Uses(ConversionStrategy.DateOnlyDays))
+        bool Uses(params ConversionStrategy[] conversions) =>
+            plan.Fields.Any(field => conversions.Contains(field.Leaf.Conversion));
+
+        void EmitWhen(bool needed, string helper)
         {
-            writer.Line("// DateOnly.DayNumber of 1970-01-01, the Date32 epoch.");
-            writer.Line("private const int UnixEpochDayNumber = 719162;");
-            writer.Line();
+            if (needed)
+            {
+                writer.Line();
+                writer.Lines(helper);
+            }
         }
 
-        if (
-            Uses(ConversionStrategy.DateTimeWallClockMicroseconds)
-            || Uses(ConversionStrategy.DateTimeOffsetUtcMicroseconds)
-        )
-        {
-            writer.Line("// Microseconds from 0001-01-01 (DateTime tick zero) to 1970-01-01.");
-            writer.Line("private const long UnixEpochMicroseconds = 62135596800000000L;");
-            writer.Line();
-        }
-
-        if (Uses(ConversionStrategy.GuidBigEndian))
-        {
-            EmitGuidHelpers(writer);
-        }
-
-        EmitThrowHelpers(writer, context);
-    }
-
-    private static void EmitGuidHelpers(SourceWriter writer)
-    {
-        writer.Line("private static readonly byte[] GuidZeroBytes = new byte[16];");
-        writer.Line();
-        writer.Line(
-            "// Guid's in-memory layout stores its first three groups little-endian; Arrow (and"
+        EmitWhen(
+            Uses(ConversionStrategy.DateOnlyDays),
+            """
+            // DateOnly.DayNumber of 1970-01-01, the Date32 epoch.
+            private const int UnixEpochDayNumber = 719162;
+            """
         );
-        writer.Line(
-            "// RFC 4122, uuid.bytes, the arrow.uuid extension) use big-endian order throughout."
+        EmitWhen(
+            Uses(
+                ConversionStrategy.DateTimeWallClockMicroseconds,
+                ConversionStrategy.DateTimeOffsetUtcMicroseconds
+            ),
+            """
+            // Microseconds from 0001-01-01 (DateTime tick zero) to 1970-01-01.
+            private const long UnixEpochMicroseconds = 62135596800000000L;
+            """
         );
-        using (
-            writer.Block(
-                $"private static void AppendGuidBigEndian({Arrow}.ArrowBuffer.Builder<byte> values, global::System.Guid value)"
-            )
-        )
-        {
-            writer.Line("global::System.Span<byte> bytes = stackalloc byte[16];");
-            writer.Line("value.TryWriteBytes(bytes);");
-            writer.Line("global::System.MemoryExtensions.Reverse(bytes.Slice(0, 4));");
-            writer.Line("global::System.MemoryExtensions.Reverse(bytes.Slice(4, 2));");
-            writer.Line("global::System.MemoryExtensions.Reverse(bytes.Slice(6, 2));");
-            writer.Line("values.Append((global::System.ReadOnlySpan<byte>)bytes);");
-        }
+        EmitWhen(
+            Uses(ConversionStrategy.GuidBigEndian),
+            $$"""
+            private static readonly byte[] GuidZeroBytes = new byte[16];
 
-        writer.Line();
-    }
-
-    private static void EmitThrowHelpers(SourceWriter writer, EmissionContext context)
-    {
-        string model = SourceNames.StringLiteral(context.Target.Name);
-
-        writer.Line(DoesNotReturn);
-        using (writer.Block("private static void ThrowCollectionChanged()"))
-        {
-            writer.Line(
-                "throw new global::System.InvalidOperationException(\"The row collection changed while it was being converted: it no longer yields Count rows.\");"
-            );
-        }
-
-        if (!context.Target.IsValueType)
-        {
-            writer.Line();
-            writer.Line(DoesNotReturn);
-            using (writer.Block("private static void ThrowNullRow(int index)"))
+            // Big-endian order throughout, as in RFC 4122, uuid.bytes and the arrow.uuid extension.
+            private static void AppendGuidBigEndian({{Arrow}}.ArrowBuffer.Builder<byte> values, global::System.Guid value)
             {
-                writer.Line(
-                    $"throw new global::System.ArgumentException(\"Row \" + index + \" is null; \" + {model} + \" rows must not be null.\", \"rows\");"
-                );
+                global::System.Span<byte> bytes = stackalloc byte[16];
+                value.TryWriteBytes(bytes, bigEndian: true, out _);
+                values.Append((global::System.ReadOnlySpan<byte>)bytes);
             }
-        }
-
-        if (context.Plan.Fields.Any(f => !f.IsNullable && !f.IsValueType))
-        {
-            writer.Line();
-            writer.Line(DoesNotReturn);
-            using (writer.Block("private static void ThrowRequiredNull(int index, string field)"))
+            """
+        );
+        EmitWhen(
+            true,
+            $$"""
+            {{DoesNotReturn}}
+            private static void ThrowCollectionChanged()
             {
-                writer.Line(
-                    "throw new global::System.ArgumentException(\"Row \" + index + \": the value for non-nullable Arrow field '\" + field + \"' is null.\", \"rows\");"
-                );
+                throw new global::System.InvalidOperationException("The row collection changed while it was being converted: it no longer yields Count rows.");
             }
-        }
-
-        if (context.Plan.Fields.Any(f => f.Leaf.Conversion == ConversionStrategy.Decimal128))
-        {
-            writer.Line();
-            writer.Line(DoesNotReturn);
-            using (
-                writer.Block(
-                    "private static void ThrowDoesNotFit(int index, string field, string arrowType, global::System.Exception inner)"
-                )
-            )
+            """
+        );
+        EmitWhen(
+            !plan.Target.IsValueType,
+            $$"""
+            {{DoesNotReturn}}
+            private static void ThrowNullRow(int index)
             {
-                writer.Line(
-                    "throw new global::System.ArgumentException(\"Row \" + index + \": the value for Arrow field '\" + field + \"' does not fit \" + arrowType + \"; nothing is rounded or truncated.\", \"rows\", inner);"
-                );
+                throw new global::System.ArgumentException("Row " + index + " is null; " + {{modelName}} + " rows must not be null.", "rows");
             }
-        }
+            """
+        );
+        EmitWhen(
+            plan.Fields.Any(field => !field.IsNullable && !field.Member.Type.IsValueType),
+            $$"""
+            {{DoesNotReturn}}
+            private static void ThrowRequiredNull(int index, string field)
+            {
+                throw new global::System.ArgumentException("Row " + index + ": the value for non-nullable Arrow field '" + field + "' is null.", "rows");
+            }
+            """
+        );
+        EmitWhen(
+            Uses(ConversionStrategy.Decimal128),
+            $$"""
+            {{DoesNotReturn}}
+            private static void ThrowDoesNotFit(int index, string field, string arrowType, global::System.Exception inner)
+            {
+                throw new global::System.ArgumentException("Row " + index + ": the value for Arrow field '" + field + "' does not fit " + arrowType + "; nothing is rounded or truncated.", "rows", inner);
+            }
+            """
+        );
     }
 }
