@@ -132,11 +132,10 @@ internal static class FromRecordBatchEmitter
         string c = $"c{field.Ordinal}";
         string v = $"v{field.Ordinal}[i]";
         string name = field.FieldNameLiteral;
-        string type = field.Member.Type.FullyQualifiedName;
         string value = field.Leaf.Conversion switch
         {
             ConversionStrategy.Direct => v,
-            ConversionStrategy.EnumUnderlying => $"({type}){v}",
+            ConversionStrategy.EnumUnderlying => $"({field.Storage.FullyQualifiedName}){v}",
             ConversionStrategy.Boolean => $"{c}.GetValue(i).GetValueOrDefault()",
             ConversionStrategy.Utf8 => $"{c}.GetString(i)!",
             ConversionStrategy.Binary => $"{c}.GetBytes(i).ToArray()",
@@ -153,8 +152,14 @@ internal static class FromRecordBatchEmitter
             _ => throw new System.ArgumentOutOfRangeException(nameof(field)),
         };
 
+        if (field.Adapter is { } adapter)
+        {
+            value = $"{adapter.AdapterType}.FromStorage({value})";
+        }
+
         return !field.IsNullable ? value
-            : field.Member.Type.IsValueType ? $"{c}.IsNull(i) ? null : ({type}?){value}"
+            : field.Member.Type.IsValueType
+                ? $"{c}.IsNull(i) ? null : ({field.Member.Type.FullyQualifiedName}?){value}"
             : $"{c}.IsNull(i) ? null : {value}";
     }
 

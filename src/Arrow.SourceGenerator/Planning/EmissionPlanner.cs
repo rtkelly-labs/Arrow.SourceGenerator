@@ -14,7 +14,7 @@ namespace Arrow.SourceGenerator.Planning;
 /// </summary>
 internal static class EmissionPlanner
 {
-    public static PlanResult Plan(ParseResult parse, bool arrowReferenced)
+    public static PlanResult Plan(ParseResult parse, bool arrowReferenced, AdapterRegistry registry)
     {
         TargetModel model = parse.Model!;
         var diagnostics = new List<DiagnosticInfo>();
@@ -42,10 +42,30 @@ internal static class EmissionPlanner
                     model.Name,
                     model.ViewName
                 );
+                continue;
             }
-            else if (
-                DecimalProblem(member, member.Type, out int precision, out int scale) is { } problem
-            )
+
+            List<AdapterRegistration> registered = RegisteredAdapters(member, registry);
+            if (registered.Count > 1)
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.AmbiguousAdapter,
+                    site,
+                    member.Name,
+                    model.Name,
+                    Display(member.Type.FullyQualifiedName),
+                    string.Join(
+                        ", ",
+                        registered.Select(r => $"'{Display(r.Adapter.AdapterType)}' ({r.Source})")
+                    )
+                );
+                continue;
+            }
+
+            AdapterModel? adapter =
+                member.Annotations.ExplicitAdapter ?? registered.FirstOrDefault()?.Adapter;
+            TypeRef storage = adapter?.Surrogate ?? member.Type;
+            if (DecimalProblem(member, storage, out int precision, out int scale) is { } problem)
             {
                 diagnostics.Report(
                     DiagnosticDescriptors.InvalidDecimal,
@@ -55,9 +75,19 @@ internal static class EmissionPlanner
                     problem
                 );
             }
-            else if (ArrowMappingTable.TryMap(member.Type, precision, scale) is { } leaf)
+            else if (ArrowMappingTable.TryMap(storage, precision, scale) is { } leaf)
             {
-                fields.Add(new FieldPlan(fields.Count, member, leaf));
+                fields.Add(new FieldPlan(fields.Count, member, leaf, adapter));
+            }
+            else if (adapter is not null)
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.UnsupportedSurrogate,
+                    site,
+                    Display(adapter.AdapterType),
+                    member.Name,
+                    Display(storage.FullyQualifiedName)
+                );
             }
             else
             {
@@ -66,7 +96,7 @@ internal static class EmissionPlanner
                     site,
                     member.Name,
                     model.Name,
-                    member.Type.FullyQualifiedName.Replace("global::", "")
+                    Display(member.Type.FullyQualifiedName)
                 );
             }
         }
@@ -76,6 +106,34 @@ internal static class EmissionPlanner
             : new EmissionPlan(model, fields.ToEquatableArray());
         return new PlanResult(plan, diagnostics.ToEquatableArray());
     }
+
+    /// <summary>
+    /// The registrations that decide a member with no <c>[ArrowAdapter]</c> and no built-in mapping
+    /// (docs/04-ADAPTERS.md): those in the compiling assembly, else those in referenced assemblies.
+    /// More than one at the deciding tier is ambiguous, never resolved by order.
+    /// </summary>
+    private static List<AdapterRegistration> RegisteredAdapters(
+        MemberModel member,
+        AdapterRegistry registry
+    )
+    {
+        if (
+            member.Annotations.ExplicitAdapter is not null
+            || ArrowMappingTable.HasBuiltIn(member.Type)
+        )
+        {
+            return [];
+        }
+
+        var matches = registry
+            .Registrations.Where(r =>
+                r.Adapter.Domain.FullyQualifiedName == member.Type.FullyQualifiedName
+            )
+            .ToList();
+        return matches.FindAll(r => r.Tier == matches.Min(m => m.Tier));
+    }
+
+    private static string Display(string fullyQualified) => fullyQualified.Replace("global::", "");
 
     /// <summary>
     /// Resolves a decimal's precision and scale, or returns what is wrong with the member's

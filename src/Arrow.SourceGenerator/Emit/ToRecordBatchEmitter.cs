@@ -1,3 +1,4 @@
+using Arrow.SourceGenerator.Model;
 using Arrow.SourceGenerator.Planning;
 
 namespace Arrow.SourceGenerator.Emit;
@@ -140,6 +141,11 @@ internal static class ToRecordBatchEmitter
             {
                 EmitColumn(writer, plan, field);
             }
+
+            if (field.Adapter is { } adapter)
+            {
+                EmitStoreAccessor(writer, plan, field, adapter);
+            }
         }
     }
 
@@ -151,6 +157,11 @@ internal static class ToRecordBatchEmitter
             ? BuilderColumn(field, builder)
             : BufferColumn(field);
 
+        // An adapted member is read through its Store_ accessor, which keeps nulls from the adapter.
+        string access = field.Adapter is null
+            ? $"row.{field.MemberIdentifier}"
+            : $"{StoreMethod(field)}(row, index)";
+
         writer.Lines(column.Start);
         writer.Line("int index = 0;");
         using (writer.Block("foreach (var row in rows)"))
@@ -161,9 +172,9 @@ internal static class ToRecordBatchEmitter
                 writer.Line("if (row is null) ThrowNullRow(index);");
             }
 
-            if (field.IsNullable || !field.Member.Type.IsValueType)
+            if (field.IsNullable || !field.Storage.IsValueType)
             {
-                using (writer.Block($"if (row.{field.MemberIdentifier} is {{ }} value)"))
+                using (writer.Block($"if ({access} is {{ }} value)"))
                 {
                     writer.Lines(column.AppendValue);
                 }
@@ -179,7 +190,7 @@ internal static class ToRecordBatchEmitter
             }
             else
             {
-                writer.Line($"var value = row.{field.MemberIdentifier};");
+                writer.Line($"var value = {access};");
                 writer.Lines(column.AppendValue);
             }
 
@@ -188,6 +199,42 @@ internal static class ToRecordBatchEmitter
 
         writer.Line("if (index != count) ThrowCollectionChanged();");
         writer.Lines(column.Finish);
+    }
+
+    private static string StoreMethod(FieldPlan field) => "Store_" + field.Member.Name;
+
+    private static void EmitStoreAccessor(
+        SourceWriter writer,
+        EmissionPlan plan,
+        FieldPlan field,
+        AdapterModel adapter
+    )
+    {
+        string storage = field.Storage.FullyQualifiedName;
+        string member = $"row.{field.MemberIdentifier}";
+        string toStorage = $"{adapter.AdapterType}.ToStorage";
+        string body =
+            field.IsNullable
+                ? $"return {member} is {{ }} domain ? ({storage}?){toStorage}(domain) : null;"
+            : field.Member.Type.IsValueType ? $"return {toStorage}({member});"
+            : $$"""
+                if ({{member}} is { } domain) return {{toStorage}}(domain);
+                ThrowRequiredNull(index, {{field.FieldNameLiteral}});
+                return default!;
+                """;
+
+        writer.Line();
+        writer.Line(
+            $"// {SourceNames.CommentText(field.Member.FieldName)}: stored through {adapter.AdapterType}"
+        );
+        using (
+            writer.Block(
+                $"private static {storage}{(field.IsNullable ? "?" : "")} {StoreMethod(field)}({plan.ModelType} row, int index)"
+            )
+        )
+        {
+            writer.Lines(body);
+        }
     }
 
     /// <summary>The statements of a column method that depend on how the column is stored.</summary>

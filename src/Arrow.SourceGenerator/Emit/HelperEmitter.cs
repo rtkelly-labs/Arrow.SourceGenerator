@@ -85,7 +85,9 @@ internal static class HelperEmitter
             """
         );
         EmitWhen(
-            plan.Fields.Any(field => !field.IsNullable && !field.Member.Type.IsValueType),
+            plan.Fields.Any(field =>
+                !field.IsNullable && !(field.Member.Type.IsValueType && field.Storage.IsValueType)
+            ),
             $$"""
             {{DoesNotReturn}}
             private static void ThrowRequiredNull(int index, string field)

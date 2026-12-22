@@ -23,8 +23,20 @@ internal sealed record EmissionPlan(TargetModel Target, EquatableArray<FieldPlan
 /// <param name="Ordinal">Position in the schema.</param>
 /// <param name="Member">The C# member the field maps.</param>
 /// <param name="Leaf">The resolved Arrow type and conversion.</param>
-internal sealed record FieldPlan(int Ordinal, MemberModel Member, ArrowLeafPlan Leaf)
+/// <param name="Adapter">
+/// The adapter the member is stored through, if any: a direct, statically bound call to
+/// <c>ToStorage</c> on write and <c>FromStorage</c> on read.
+/// </param>
+internal sealed record FieldPlan(
+    int Ordinal,
+    MemberModel Member,
+    ArrowLeafPlan Leaf,
+    AdapterModel? Adapter
+)
 {
+    /// <summary>The type the Arrow conversion works on: the adapter's surrogate or the member's own.</summary>
+    public TypeRef Storage => Adapter?.Surrogate ?? Member.Type;
+
     public bool IsNullable => Member.IsNullable;
 
     /// <summary>The member as written in source (keyword-escaped).</summary>
