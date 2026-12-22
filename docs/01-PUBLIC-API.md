@@ -63,8 +63,9 @@ The companion exposes a fixed set of operations that does **not** grow with the 
 | `View(RecordBatch)` → `{Type}ArrowView` | Foundation 5 |
 
 The view type is the one place field count shapes the surface: `Batch`, `Length`, and exactly one
-typed-array property per field. Model members named `Batch` or `Length` are rejected (ARROW021),
-and a type already named `{Type}Arrow` or `{Type}ArrowView` in the target's scope is ARROW011.
+typed-array property per field. Model members named `Batch`, `Length` or
+`{Type}ArrowView` are rejected (ARROW021), and a type already named `{Type}Arrow` or
+`{Type}ArrowView` in the target's scope is ARROW011.
 
 ## Reading contract
 

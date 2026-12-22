@@ -24,6 +24,9 @@ internal sealed record TargetModel(
     /// <summary>The companion type's simple name: <c>{Name}Arrow</c>.</summary>
     public string CompanionName => Name + "Arrow";
 
+    /// <summary>The typed view's simple name: <c>{Name}ArrowView</c>.</summary>
+    public string ViewName => Name + "ArrowView";
+
     public bool IsValueType => Kind is TargetKind.Struct or TargetKind.RecordStruct;
 }
 

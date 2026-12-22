@@ -63,48 +63,7 @@ namespace Golden.Events
         public static global::Apache.Arrow.RecordBatch ToRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.Events.ScalarEvent> rows)
         {
             if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
-            return BuildRecordBatch(rows, rows.Count);
-        }
-
-        /// <summary>
-        /// Converts a sequence of <see cref="global::Golden.Events.ScalarEvent"/> into consecutive batches of at most
-        /// <paramref name="batchSize"/> rows. Lazy: each batch is built as it is requested, and
-        /// an empty sequence yields no batches.
-        /// </summary>
-        /// <param name="rows">The rows, enumerated once.</param>
-        /// <param name="batchSize">The maximum rows per batch; at least 1.</param>
-        /// <returns>Batches the caller owns and disposes.</returns>
-        public static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatches(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
-        {
-            if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
-            if (batchSize < 1) throw new global::System.ArgumentOutOfRangeException(nameof(batchSize), batchSize, "batchSize must be at least 1.");
-            return ToRecordBatchesIterator(rows, batchSize);
-        }
-
-        private static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatchesIterator(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
-        {
-            var chunk = new global::System.Collections.Generic.List<global::Golden.Events.ScalarEvent>(global::System.Math.Min(batchSize, 1024));
-            global::Apache.Arrow.RecordBatch batch;
-            foreach (var row in rows)
-            {
-                chunk.Add(row);
-                if (chunk.Count == batchSize)
-                {
-                    batch = BuildRecordBatch(chunk, chunk.Count);
-                    chunk.Clear();
-                    yield return batch;
-                }
-            }
-            if (chunk.Count > 0)
-            {
-                batch = BuildRecordBatch(chunk, chunk.Count);
-                chunk.Clear();
-                yield return batch;
-            }
-        }
-
-        private static global::Apache.Arrow.RecordBatch BuildRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.Events.ScalarEvent> rows, int count)
-        {
+            int count = rows.Count;
             var columns = new global::Apache.Arrow.IArrowArray[27];
             try
             {
@@ -144,6 +103,43 @@ namespace Golden.Events
                     column?.Dispose();
                 }
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Converts a sequence of <see cref="global::Golden.Events.ScalarEvent"/> into consecutive batches of at most
+        /// <paramref name="batchSize"/> rows. Lazy: each batch is built as it is requested, and
+        /// an empty sequence yields no batches.
+        /// </summary>
+        /// <param name="rows">The rows, enumerated once.</param>
+        /// <param name="batchSize">The maximum rows per batch; at least 1.</param>
+        /// <returns>Batches the caller owns and disposes.</returns>
+        public static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatches(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
+        {
+            if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
+            if (batchSize < 1) throw new global::System.ArgumentOutOfRangeException(nameof(batchSize), batchSize, "batchSize must be at least 1.");
+            return ToRecordBatchesIterator(rows, batchSize);
+        }
+
+        private static global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> ToRecordBatchesIterator(global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> rows, int batchSize)
+        {
+            var chunk = new global::System.Collections.Generic.List<global::Golden.Events.ScalarEvent>(global::System.Math.Min(batchSize, 1024));
+            global::Apache.Arrow.RecordBatch batch;
+            foreach (var row in rows)
+            {
+                chunk.Add(row);
+                if (chunk.Count == batchSize)
+                {
+                    batch = ToRecordBatch(chunk);
+                    chunk.Clear();
+                    yield return batch;
+                }
+            }
+            if (chunk.Count > 0)
+            {
+                batch = ToRecordBatch(chunk);
+                chunk.Clear();
+                yield return batch;
             }
         }
 
@@ -719,34 +715,6 @@ namespace Golden.Events
         public static global::Golden.Events.ScalarEvent[] FromRecordBatch(global::Apache.Arrow.RecordBatch batch)
         {
             if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
-            return ReadRecordBatch(batch);
-        }
-
-        /// <summary>
-        /// Materialises the rows of each batch in turn, lazily. Each batch is validated when it
-        /// is reached; batches are read, never retained or disposed.
-        /// </summary>
-        /// <param name="batches">The batches, enumerated once.</param>
-        public static global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> FromRecordBatches(global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> batches)
-        {
-            if (batches is null) throw new global::System.ArgumentNullException(nameof(batches));
-            return FromRecordBatchesIterator(batches);
-        }
-
-        private static global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> FromRecordBatchesIterator(global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> batches)
-        {
-            foreach (var batch in batches)
-            {
-                if (batch is null) throw new global::System.ArgumentException("The batch sequence contains a null batch.", nameof(batches));
-                foreach (var row in ReadRecordBatch(batch))
-                {
-                    yield return row;
-                }
-            }
-        }
-
-        private static global::Golden.Events.ScalarEvent[] ReadRecordBatch(global::Apache.Arrow.RecordBatch batch)
-        {
             int[] ordinals = ResolveColumns(batch);
             var c0 = (global::Apache.Arrow.BooleanArray)batch.Column(ordinals[0]);
             var c1 = (global::Apache.Arrow.Int8Array)batch.Column(ordinals[1]);
@@ -798,9 +766,32 @@ namespace Golden.Events
             var rows = new global::Golden.Events.ScalarEvent[length];
             for (int i = 0; i < length; i++)
             {
-                rows[i] = new global::Golden.Events.ScalarEvent() { Flag = c0.GetValue(i).GetValueOrDefault(), Tiny = v1[i], UnsignedTiny = v2[i], Small = v3[i], UnsignedSmall = v4[i], Count = v5[i], UnsignedCount = v6[i], Id = v7[i], UnsignedId = v8[i], Ratio = v9[i], Score = v10[i], Name = c11.GetString(i)!, Note = c12.IsNull(i) ? null : c12.GetString(i)!, Payload = c13.GetBytes(i).ToArray(), OptionalPayload = c14.IsNull(i) ? null : c14.GetBytes(i).ToArray(), Amount = ReadDecimal(c15, i, "Amount", 18), Day = ToDateOnly(v16[i], i, "Day"), At = ToTimeOnly(v17[i], i, "At"), LocalWallClock = ToDateTime(v18[i], i, "LocalWallClock"), OccurredAt = ToDateTimeOffset(v19[i], i, "OccurredAt"), Elapsed = ToTimeSpan(v20[i], i, "Elapsed"), CorrelationId = ReadGuidBigEndian(c21.GetBytes(i)), Priority = (global::Golden.Events.Priority)v22[i], MaybeCount = c23.IsNull(i) ? null : (int?)v23[i], MaybeCorrelationId = c24.IsNull(i) ? null : (global::System.Guid?)ReadGuidBigEndian(c24.GetBytes(i)), MaybeOccurredAt = c25.IsNull(i) ? null : (global::System.DateTimeOffset?)ToDateTimeOffset(v25[i], i, "MaybeOccurredAt"), MaybePriority = c26.IsNull(i) ? null : (global::Golden.Events.Priority?)(global::Golden.Events.Priority)v26[i] };
+                rows[i] = new global::Golden.Events.ScalarEvent() { Flag = c0.GetValue(i).GetValueOrDefault(), Tiny = v1[i], UnsignedTiny = v2[i], Small = v3[i], UnsignedSmall = v4[i], Count = v5[i], UnsignedCount = v6[i], Id = v7[i], UnsignedId = v8[i], Ratio = v9[i], Score = v10[i], Name = c11.GetString(i)!, Note = c12.IsNull(i) ? null : c12.GetString(i)!, Payload = c13.GetBytes(i).ToArray(), OptionalPayload = c14.IsNull(i) ? null : c14.GetBytes(i).ToArray(), Amount = ReadDecimal(c15, i, "Amount", 18), Day = ToDateOnly(v16[i], i, "Day"), At = ToTimeOnly(v17[i], i, "At"), LocalWallClock = new global::System.DateTime(ToTicks(v18[i], i, "LocalWallClock", "System.DateTime"), global::System.DateTimeKind.Unspecified), OccurredAt = new global::System.DateTimeOffset(ToTicks(v19[i], i, "OccurredAt", "System.DateTimeOffset"), global::System.TimeSpan.Zero), Elapsed = ToTimeSpan(v20[i], i, "Elapsed"), CorrelationId = new global::System.Guid(c21.GetBytes(i), bigEndian: true), Priority = (global::Golden.Events.Priority)v22[i], MaybeCount = c23.IsNull(i) ? null : (int?)v23[i], MaybeCorrelationId = c24.IsNull(i) ? null : (global::System.Guid?)new global::System.Guid(c24.GetBytes(i), bigEndian: true), MaybeOccurredAt = c25.IsNull(i) ? null : (global::System.DateTimeOffset?)new global::System.DateTimeOffset(ToTicks(v25[i], i, "MaybeOccurredAt", "System.DateTimeOffset"), global::System.TimeSpan.Zero), MaybePriority = c26.IsNull(i) ? null : (global::Golden.Events.Priority?)(global::Golden.Events.Priority)v26[i] };
             }
             return rows;
+        }
+
+        /// <summary>
+        /// Materialises the rows of each batch in turn, lazily. Each batch is validated when it
+        /// is reached; batches are read, never retained or disposed.
+        /// </summary>
+        /// <param name="batches">The batches, enumerated once.</param>
+        public static global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> FromRecordBatches(global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> batches)
+        {
+            if (batches is null) throw new global::System.ArgumentNullException(nameof(batches));
+            return FromRecordBatchesIterator(batches);
+        }
+
+        private static global::System.Collections.Generic.IEnumerable<global::Golden.Events.ScalarEvent> FromRecordBatchesIterator(global::System.Collections.Generic.IEnumerable<global::Apache.Arrow.RecordBatch> batches)
+        {
+            foreach (var batch in batches)
+            {
+                if (batch is null) throw new global::System.ArgumentException("The batch sequence contains a null batch.", nameof(batches));
+                foreach (var row in FromRecordBatch(batch))
+                {
+                    yield return row;
+                }
+            }
         }
 
         /// <summary>
@@ -821,8 +812,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Boolean, "Boolean")
                         ?? CheckFixedWidth(column, 0)
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Flag", problem);
                 }
             }
@@ -836,8 +826,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int8, "Int8")
                         ?? CheckFixedWidth(column, sizeof(sbyte))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Tiny", problem);
                 }
             }
@@ -851,8 +840,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.UInt8, "UInt8")
                         ?? CheckFixedWidth(column, sizeof(byte))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "UnsignedTiny", problem);
                 }
             }
@@ -866,8 +854,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int16, "Int16")
                         ?? CheckFixedWidth(column, sizeof(short))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Small", problem);
                 }
             }
@@ -881,8 +868,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.UInt16, "UInt16")
                         ?? CheckFixedWidth(column, sizeof(ushort))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "UnsignedSmall", problem);
                 }
             }
@@ -896,8 +882,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int32, "Int32")
                         ?? CheckFixedWidth(column, sizeof(int))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Count", problem);
                 }
             }
@@ -911,8 +896,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.UInt32, "UInt32")
                         ?? CheckFixedWidth(column, sizeof(uint))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "UnsignedCount", problem);
                 }
             }
@@ -926,8 +910,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int64, "Int64")
                         ?? CheckFixedWidth(column, sizeof(long))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Id", problem);
                 }
             }
@@ -941,8 +924,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.UInt64, "UInt64")
                         ?? CheckFixedWidth(column, sizeof(ulong))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "UnsignedId", problem);
                 }
             }
@@ -956,8 +938,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Float, "Float")
                         ?? CheckFixedWidth(column, sizeof(float))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Ratio", problem);
                 }
             }
@@ -971,8 +952,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Double, "Double")
                         ?? CheckFixedWidth(column, sizeof(double))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Score", problem);
                 }
             }
@@ -986,8 +966,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.String, "Utf8")
                         ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column)
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Name", problem);
                 }
             }
@@ -1000,8 +979,7 @@ namespace Golden.Events
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.String, "Utf8")
-                        ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column)
-                        ;
+                        ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column);
                     if (problem is not null) AddError(ref errors, "Note", problem);
                 }
             }
@@ -1015,8 +993,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Binary, "Binary")
                         ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column)
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Payload", problem);
                 }
             }
@@ -1029,8 +1006,7 @@ namespace Golden.Events
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Binary, "Binary")
-                        ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column)
-                        ;
+                        ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column);
                     if (problem is not null) AddError(ref errors, "OptionalPayload", problem);
                 }
             }
@@ -1042,14 +1018,10 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Decimal128, "Decimal128(38, 18)")
-                        ?? (type is global::Apache.Arrow.Types.Decimal128Type d && (d.Precision != 38 || d.Scale != 18) ? "expected Decimal128(38, 18), found Decimal128(" + d.Precision + ", " + d.Scale + ")" : null)
-                        ?? ((declared is global::Apache.Arrow.Types.Decimal128Type declaredd && (declaredd.Precision != 38 || declaredd.Scale != 18) ? "expected Decimal128(38, 18), found Decimal128(" + declaredd.Precision + ", " + declaredd.Scale + ")" : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.Decimal128Type d && (d.Precision != 38 || d.Scale != 18) ? "expected Decimal128(38, 18), found Decimal128(" + d.Precision + ", " + d.Scale + ")" : null)
                         ?? CheckFixedWidth(column, 16)
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Amount", problem);
                 }
             }
@@ -1063,8 +1035,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Date32, "Date32")
                         ?? CheckFixedWidth(column, sizeof(int))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Day", problem);
                 }
             }
@@ -1076,14 +1047,10 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Time64, "Time64(Microsecond)")
-                        ?? (type is global::Apache.Arrow.Types.Time64Type t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : null)
-                        ?? ((declared is global::Apache.Arrow.Types.Time64Type declaredt && declaredt.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + declaredt.Unit : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.Time64Type t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : null)
                         ?? CheckFixedWidth(column, sizeof(long))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "At", problem);
                 }
             }
@@ -1095,14 +1062,10 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Timestamp, "Timestamp(Microsecond, no timezone)")
-                        ?? (type is global::Apache.Arrow.Types.TimestampType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : type is global::Apache.Arrow.Types.TimestampType z && !string.IsNullOrEmpty(z.Timezone) ? "expected a wall-clock timestamp with no timezone, found timezone '" + z.Timezone + "'; map an instant to DateTimeOffset" : null)
-                        ?? ((declared is global::Apache.Arrow.Types.TimestampType declaredt && declaredt.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + declaredt.Unit : declared is global::Apache.Arrow.Types.TimestampType declaredz && !string.IsNullOrEmpty(declaredz.Timezone) ? "expected a wall-clock timestamp with no timezone, found timezone '" + declaredz.Timezone + "'; map an instant to DateTimeOffset" : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.TimestampType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : type is global::Apache.Arrow.Types.TimestampType z && !string.IsNullOrEmpty(z.Timezone) ? "expected a wall-clock timestamp with no timezone, found timezone '" + z.Timezone + "'; map an instant to DateTimeOffset" : null)
                         ?? CheckFixedWidth(column, sizeof(long))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "LocalWallClock", problem);
                 }
             }
@@ -1114,14 +1077,10 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Timestamp, "Timestamp(Microsecond, with timezone)")
-                        ?? (type is global::Apache.Arrow.Types.TimestampType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : type is global::Apache.Arrow.Types.TimestampType z && string.IsNullOrEmpty(z.Timezone) ? "expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime" : null)
-                        ?? ((declared is global::Apache.Arrow.Types.TimestampType declaredt && declaredt.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + declaredt.Unit : declared is global::Apache.Arrow.Types.TimestampType declaredz && string.IsNullOrEmpty(declaredz.Timezone) ? "expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime" : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.TimestampType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : type is global::Apache.Arrow.Types.TimestampType z && string.IsNullOrEmpty(z.Timezone) ? "expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime" : null)
                         ?? CheckFixedWidth(column, sizeof(long))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "OccurredAt", problem);
                 }
             }
@@ -1133,14 +1092,10 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Duration, "Duration(Microsecond)")
-                        ?? (type is global::Apache.Arrow.Types.DurationType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : null)
-                        ?? ((declared is global::Apache.Arrow.Types.DurationType declaredt && declaredt.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + declaredt.Unit : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.DurationType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : null)
                         ?? CheckFixedWidth(column, sizeof(long))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Elapsed", problem);
                 }
             }
@@ -1152,14 +1107,10 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.FixedSizedBinary, "FixedSizeBinary(16)")
-                        ?? (type is global::Apache.Arrow.Types.FixedSizeBinaryType f && f.ByteWidth != 16 ? "expected FixedSizeBinary(16), found FixedSizeBinary(" + f.ByteWidth + ")" : null)
-                        ?? ((declared is global::Apache.Arrow.Types.FixedSizeBinaryType declaredf && declaredf.ByteWidth != 16 ? "expected FixedSizeBinary(16), found FixedSizeBinary(" + declaredf.ByteWidth + ")" : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.FixedSizeBinaryType f && f.ByteWidth != 16 ? "expected FixedSizeBinary(16), found FixedSizeBinary(" + f.ByteWidth + ")" : null)
                         ?? CheckFixedWidth(column, 16)
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "CorrelationId", problem);
                 }
             }
@@ -1173,8 +1124,7 @@ namespace Golden.Events
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.UInt8, "UInt8")
                         ?? CheckFixedWidth(column, sizeof(byte))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Priority", problem);
                 }
             }
@@ -1187,8 +1137,7 @@ namespace Golden.Events
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int32, "Int32")
-                        ?? CheckFixedWidth(column, sizeof(int))
-                        ;
+                        ?? CheckFixedWidth(column, sizeof(int));
                     if (problem is not null) AddError(ref errors, "MaybeCount", problem);
                 }
             }
@@ -1200,13 +1149,9 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.FixedSizedBinary, "FixedSizeBinary(16)")
-                        ?? (type is global::Apache.Arrow.Types.FixedSizeBinaryType f && f.ByteWidth != 16 ? "expected FixedSizeBinary(16), found FixedSizeBinary(" + f.ByteWidth + ")" : null)
-                        ?? ((declared is global::Apache.Arrow.Types.FixedSizeBinaryType declaredf && declaredf.ByteWidth != 16 ? "expected FixedSizeBinary(16), found FixedSizeBinary(" + declaredf.ByteWidth + ")" : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
-                        ?? CheckFixedWidth(column, 16)
-                        ;
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.FixedSizeBinaryType f && f.ByteWidth != 16 ? "expected FixedSizeBinary(16), found FixedSizeBinary(" + f.ByteWidth + ")" : null)
+                        ?? CheckFixedWidth(column, 16);
                     if (problem is not null) AddError(ref errors, "MaybeCorrelationId", problem);
                 }
             }
@@ -1218,13 +1163,9 @@ namespace Golden.Events
                 if (index >= 0)
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
-                    global::Apache.Arrow.Types.IArrowType type = column.Data.DataType;
-                    global::Apache.Arrow.Types.IArrowType declared = batch.Schema.FieldsList[index].DataType;
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Timestamp, "Timestamp(Microsecond, with timezone)")
-                        ?? (type is global::Apache.Arrow.Types.TimestampType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : type is global::Apache.Arrow.Types.TimestampType z && string.IsNullOrEmpty(z.Timezone) ? "expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime" : null)
-                        ?? ((declared is global::Apache.Arrow.Types.TimestampType declaredt && declaredt.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + declaredt.Unit : declared is global::Apache.Arrow.Types.TimestampType declaredz && string.IsNullOrEmpty(declaredz.Timezone) ? "expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime" : null) is string declaredProblem ? "has a schema field whose type disagrees with its column: " + declaredProblem : null)
-                        ?? CheckFixedWidth(column, sizeof(long))
-                        ;
+                        ?? CheckTypeParameters(batch, index, column, static type => type is global::Apache.Arrow.Types.TimestampType t && t.Unit != global::Apache.Arrow.Types.TimeUnit.Microsecond ? "expected unit Microsecond, found " + t.Unit : type is global::Apache.Arrow.Types.TimestampType z && string.IsNullOrEmpty(z.Timezone) ? "expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime" : null)
+                        ?? CheckFixedWidth(column, sizeof(long));
                     if (problem is not null) AddError(ref errors, "MaybeOccurredAt", problem);
                 }
             }
@@ -1237,8 +1178,7 @@ namespace Golden.Events
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.UInt8, "UInt8")
-                        ?? CheckFixedWidth(column, sizeof(byte))
-                        ;
+                        ?? CheckFixedWidth(column, sizeof(byte));
                     if (problem is not null) AddError(ref errors, "MaybePriority", problem);
                 }
             }
@@ -1259,7 +1199,6 @@ namespace Golden.Events
         /// <exception cref="global::System.IO.InvalidDataException">The batch does not match.</exception>
         public static ScalarEventArrowView View(global::Apache.Arrow.RecordBatch batch)
         {
-            if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
             return new ScalarEventArrowView(batch);
         }
 
@@ -1271,15 +1210,11 @@ namespace Golden.Events
 
         private static readonly byte[] GuidZeroBytes = new byte[16];
 
-        // Guid's in-memory layout stores its first three groups little-endian; Arrow (and
-        // RFC 4122, uuid.bytes, the arrow.uuid extension) use big-endian order throughout.
+        // Big-endian order throughout, as in RFC 4122, uuid.bytes and the arrow.uuid extension.
         private static void AppendGuidBigEndian(global::Apache.Arrow.ArrowBuffer.Builder<byte> values, global::System.Guid value)
         {
             global::System.Span<byte> bytes = stackalloc byte[16];
-            value.TryWriteBytes(bytes);
-            global::System.MemoryExtensions.Reverse(bytes.Slice(0, 4));
-            global::System.MemoryExtensions.Reverse(bytes.Slice(4, 2));
-            global::System.MemoryExtensions.Reverse(bytes.Slice(6, 2));
+            value.TryWriteBytes(bytes, bigEndian: true, out _);
             values.Append((global::System.ReadOnlySpan<byte>)bytes);
         }
 
@@ -1341,6 +1276,15 @@ namespace Golden.Events
             return null;
         }
 
+        // The same type id is not the same type: the schema field must carry the parameters the
+        // values are decoded with, not only the array (a schema that claims Decimal128(18, 2) over
+        // (18, 4) data misdescribes every value).
+        private static string? CheckTypeParameters(global::Apache.Arrow.RecordBatch batch, int index, global::Apache.Arrow.IArrowArray column, global::System.Func<global::Apache.Arrow.Types.IArrowType, string?> mismatch)
+        {
+            if (mismatch(column.Data.DataType) is string actual) return actual;
+            return mismatch(batch.Schema.FieldsList[index].DataType) is string declared ? "has a schema field whose type disagrees with its column: " + declared : null;
+        }
+
         private static string? CheckValidity(global::Apache.Arrow.ArrayData data)
         {
             long bits = (long)data.Offset + data.Length;
@@ -1380,6 +1324,8 @@ namespace Golden.Events
             string? problem = CheckValidity(data);
             if (problem is not null) return problem;
             if (data.Buffers.Length < 3) return "is missing its offset or value buffer";
+            // The Arrow format lets an array with no rows omit its offsets.
+            if (data.Length == 0 && data.Buffers[1].IsEmpty) return null;
             long slots = (long)data.Offset + data.Length + 1;
             if (data.Buffers[1].Length < slots * 4) return "has an offset buffer shorter than its length";
             global::System.ReadOnlySpan<int> offsets = array.ValueOffsets;
@@ -1395,9 +1341,9 @@ namespace Golden.Events
             return null;
         }
 
-        private static global::System.IO.InvalidDataException OutOfRange(int row, string field, string clrType, global::System.Exception? inner = null)
+        private static global::System.IO.InvalidDataException OutOfRange(int row, string field, string clrType)
         {
-            return new global::System.IO.InvalidDataException("Row " + row + ": the value in Arrow field '" + field + "' is outside the range of " + clrType + ".", inner);
+            return new global::System.IO.InvalidDataException("Row " + row + ": the value in Arrow field '" + field + "' is outside the range of " + clrType + ".");
         }
 
         // Exact by construction. Apache.Arrow's Decimal128Array.GetValue rounds a value with more
@@ -1439,72 +1385,52 @@ namespace Golden.Events
             return (microseconds + UnixEpochMicroseconds) * 10L;
         }
 
-        private static global::System.DateTime ToDateTime(long microseconds, int row, string field)
-        {
-            return new global::System.DateTime(ToTicks(microseconds, row, field, "System.DateTime"), global::System.DateTimeKind.Unspecified);
-        }
-
-        private static global::System.DateTimeOffset ToDateTimeOffset(long microseconds, int row, string field)
-        {
-            return new global::System.DateTimeOffset(ToTicks(microseconds, row, field, "System.DateTimeOffset"), global::System.TimeSpan.Zero);
-        }
-
         private static global::System.TimeSpan ToTimeSpan(long microseconds, int row, string field)
         {
             if (microseconds > global::System.TimeSpan.MaxValue.Ticks / 10L || microseconds < global::System.TimeSpan.MinValue.Ticks / 10L) throw OutOfRange(row, field, "System.TimeSpan");
             return new global::System.TimeSpan(microseconds * 10L);
-        }
-
-        private static global::System.Guid ReadGuidBigEndian(global::System.ReadOnlySpan<byte> source)
-        {
-            global::System.Span<byte> bytes = stackalloc byte[16];
-            source.CopyTo(bytes);
-            global::System.MemoryExtensions.Reverse(bytes.Slice(0, 4));
-            global::System.MemoryExtensions.Reverse(bytes.Slice(4, 2));
-            global::System.MemoryExtensions.Reverse(bytes.Slice(6, 2));
-            return new global::System.Guid(bytes);
         }
     }
 
     /// <summary>
     /// A validated, strongly typed view over a <c>RecordBatch</c> of <see cref="global::Golden.Events.ScalarEvent"/>:
     /// one Apache.Arrow array per field, resolved once, with no copy. Obtain one from
-    /// <see cref="ScalarEventArrow.View"/>. It does not own the batch.
+    /// <see cref="global::Golden.Events.ScalarEventArrow.View"/>. It does not own the batch.
     /// </summary>
     public sealed partial class ScalarEventArrowView
     {
         internal ScalarEventArrowView(global::Apache.Arrow.RecordBatch batch)
         {
             if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
-            int[] ordinals = ScalarEventArrow.ResolveColumns(batch);
+            int[] ordinals = global::Golden.Events.ScalarEventArrow.ResolveColumns(batch);
             Batch = batch;
-            Flag = (global::Apache.Arrow.BooleanArray)batch.Column(ordinals[0]);
-            Tiny = (global::Apache.Arrow.Int8Array)batch.Column(ordinals[1]);
-            UnsignedTiny = (global::Apache.Arrow.UInt8Array)batch.Column(ordinals[2]);
-            Small = (global::Apache.Arrow.Int16Array)batch.Column(ordinals[3]);
-            UnsignedSmall = (global::Apache.Arrow.UInt16Array)batch.Column(ordinals[4]);
-            Count = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[5]);
-            UnsignedCount = (global::Apache.Arrow.UInt32Array)batch.Column(ordinals[6]);
-            Id = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[7]);
-            UnsignedId = (global::Apache.Arrow.UInt64Array)batch.Column(ordinals[8]);
-            Ratio = (global::Apache.Arrow.FloatArray)batch.Column(ordinals[9]);
-            Score = (global::Apache.Arrow.DoubleArray)batch.Column(ordinals[10]);
-            Name = (global::Apache.Arrow.StringArray)batch.Column(ordinals[11]);
-            Note = (global::Apache.Arrow.StringArray)batch.Column(ordinals[12]);
-            Payload = (global::Apache.Arrow.BinaryArray)batch.Column(ordinals[13]);
-            OptionalPayload = (global::Apache.Arrow.BinaryArray)batch.Column(ordinals[14]);
-            Amount = (global::Apache.Arrow.Decimal128Array)batch.Column(ordinals[15]);
-            Day = (global::Apache.Arrow.Date32Array)batch.Column(ordinals[16]);
-            At = (global::Apache.Arrow.Time64Array)batch.Column(ordinals[17]);
-            LocalWallClock = (global::Apache.Arrow.TimestampArray)batch.Column(ordinals[18]);
-            OccurredAt = (global::Apache.Arrow.TimestampArray)batch.Column(ordinals[19]);
-            Elapsed = (global::Apache.Arrow.DurationArray)batch.Column(ordinals[20]);
-            CorrelationId = (global::Apache.Arrow.Arrays.FixedSizeBinaryArray)batch.Column(ordinals[21]);
-            Priority = (global::Apache.Arrow.UInt8Array)batch.Column(ordinals[22]);
-            MaybeCount = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[23]);
-            MaybeCorrelationId = (global::Apache.Arrow.Arrays.FixedSizeBinaryArray)batch.Column(ordinals[24]);
-            MaybeOccurredAt = (global::Apache.Arrow.TimestampArray)batch.Column(ordinals[25]);
-            MaybePriority = (global::Apache.Arrow.UInt8Array)batch.Column(ordinals[26]);
+            this.Flag = (global::Apache.Arrow.BooleanArray)batch.Column(ordinals[0]);
+            this.Tiny = (global::Apache.Arrow.Int8Array)batch.Column(ordinals[1]);
+            this.UnsignedTiny = (global::Apache.Arrow.UInt8Array)batch.Column(ordinals[2]);
+            this.Small = (global::Apache.Arrow.Int16Array)batch.Column(ordinals[3]);
+            this.UnsignedSmall = (global::Apache.Arrow.UInt16Array)batch.Column(ordinals[4]);
+            this.Count = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[5]);
+            this.UnsignedCount = (global::Apache.Arrow.UInt32Array)batch.Column(ordinals[6]);
+            this.Id = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[7]);
+            this.UnsignedId = (global::Apache.Arrow.UInt64Array)batch.Column(ordinals[8]);
+            this.Ratio = (global::Apache.Arrow.FloatArray)batch.Column(ordinals[9]);
+            this.Score = (global::Apache.Arrow.DoubleArray)batch.Column(ordinals[10]);
+            this.Name = (global::Apache.Arrow.StringArray)batch.Column(ordinals[11]);
+            this.Note = (global::Apache.Arrow.StringArray)batch.Column(ordinals[12]);
+            this.Payload = (global::Apache.Arrow.BinaryArray)batch.Column(ordinals[13]);
+            this.OptionalPayload = (global::Apache.Arrow.BinaryArray)batch.Column(ordinals[14]);
+            this.Amount = (global::Apache.Arrow.Decimal128Array)batch.Column(ordinals[15]);
+            this.Day = (global::Apache.Arrow.Date32Array)batch.Column(ordinals[16]);
+            this.At = (global::Apache.Arrow.Time64Array)batch.Column(ordinals[17]);
+            this.LocalWallClock = (global::Apache.Arrow.TimestampArray)batch.Column(ordinals[18]);
+            this.OccurredAt = (global::Apache.Arrow.TimestampArray)batch.Column(ordinals[19]);
+            this.Elapsed = (global::Apache.Arrow.DurationArray)batch.Column(ordinals[20]);
+            this.CorrelationId = (global::Apache.Arrow.Arrays.FixedSizeBinaryArray)batch.Column(ordinals[21]);
+            this.Priority = (global::Apache.Arrow.UInt8Array)batch.Column(ordinals[22]);
+            this.MaybeCount = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[23]);
+            this.MaybeCorrelationId = (global::Apache.Arrow.Arrays.FixedSizeBinaryArray)batch.Column(ordinals[24]);
+            this.MaybeOccurredAt = (global::Apache.Arrow.TimestampArray)batch.Column(ordinals[25]);
+            this.MaybePriority = (global::Apache.Arrow.UInt8Array)batch.Column(ordinals[26]);
         }
 
         /// <summary>The batch this view reads.</summary>

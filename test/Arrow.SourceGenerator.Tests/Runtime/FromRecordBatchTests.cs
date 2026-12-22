@@ -141,6 +141,29 @@ public sealed class FromRecordBatchTests
         ScalarRowArrow.FromRecordBatch(batch).ShouldBeEmpty();
     }
 
+    /// <summary>The Arrow format lets a zero-length array omit its offsets, and other writers do.</summary>
+    [Fact]
+    public void ZeroRowTextColumnWithoutAnOffsetBufferIsAccepted()
+    {
+        using RecordBatch empty = OrderArrow.ToRecordBatch([]);
+        var customers = new StringArray(
+            new ArrayData(
+                StringType.Default,
+                0,
+                0,
+                0,
+                [ArrowBuffer.Empty, ArrowBuffer.Empty, ArrowBuffer.Empty]
+            )
+        );
+        using var batch = new RecordBatch(
+            OrderArrow.Schema,
+            [empty.Column(0), customers, empty.Column(2)],
+            0
+        );
+
+        OrderArrow.FromRecordBatch(batch).ShouldBeEmpty();
+    }
+
     [Fact]
     public void FromRecordBatchesStreamsLazilyAndRejectsNullBatches()
     {

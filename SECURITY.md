@@ -5,5 +5,5 @@ files). Treat any way to make generated code crash the process, corrupt memory, 
 data that violates the generated schema as a security issue.
 
 Please report vulnerabilities privately through GitHub's
-[security advisory](https://github.com/rtkelly13/Arrow.SourceGenerator/security/advisories/new)
+[security advisory](https://github.com/rtkelly-labs/Arrow.SourceGenerator/security/advisories/new)
 form rather than a public issue.

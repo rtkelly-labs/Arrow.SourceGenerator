@@ -1,3 +1,4 @@
+using Arrow.SourceGenerator.Model;
 using Arrow.SourceGenerator.Planning;
 
 namespace Arrow.SourceGenerator.Emit;
@@ -16,93 +17,91 @@ internal static class TypedViewEmitter
 {
     private const string Arrow = ArrowTypes.Arrow;
 
-    /// <summary>Members of the view that are not fields; model members may not reuse them.</summary>
-    public static readonly string[] ReservedMemberNames = ["Batch", "Length"];
-
-    public static string ViewName(EmissionContext context) => context.Target.Name + "ArrowView";
+    /// <summary>
+    /// Whether a model member cannot be exposed on the view under its own name: the view has a
+    /// member of that name that is not a field, or is itself called that.
+    /// </summary>
+    public static bool IsReserved(string memberName, TargetModel target) =>
+        memberName is "Batch" or "Length" || memberName == target.ViewName;
 
     /// <summary>The factory on the companion.</summary>
-    public static void EmitFactory(SourceWriter writer, EmissionContext context)
+    public static void EmitFactory(SourceWriter writer, EmissionPlan plan)
     {
-        string view = SourceNames.Identifier(ViewName(context));
-        writer.Line("/// <summary>");
-        writer.Line(
-            $"/// Validates <paramref name=\"batch\"/> against {context.ModelCref}'s <see cref=\"Schema\"/>,"
+        string view = SourceNames.Identifier(plan.Target.ViewName);
+        writer.Lines(
+            $$"""
+            /// <summary>
+            /// Validates <paramref name="batch"/> against {{plan.ModelCref}}'s <see cref="Schema"/>,
+            /// exactly as <see cref="FromRecordBatch"/> does, and returns a typed view over it without
+            /// copying. The view is valid for as long as the batch is.
+            /// </summary>
+            /// <param name="batch">The batch. It is not retained beyond the view, nor disposed.</param>
+            /// <exception cref="global::System.IO.InvalidDataException">The batch does not match.</exception>
+            public static {{view}} View({{Arrow}}.RecordBatch batch)
+            {
+                return new {{view}}(batch);
+            }
+            """
         );
-        writer.Line(
-            "/// exactly as <see cref=\"FromRecordBatch\"/> does, and returns a typed view over it without"
-        );
-        writer.Line("/// copying. The view is valid for as long as the batch is.");
-        writer.Line("/// </summary>");
-        writer.Line(
-            "/// <param name=\"batch\">The batch. It is not retained beyond the view, nor disposed.</param>"
-        );
-        writer.Line(
-            "/// <exception cref=\"global::System.IO.InvalidDataException\">The batch does not match.</exception>"
-        );
-        using (writer.Block($"public static {view} View({Arrow}.RecordBatch batch)"))
-        {
-            writer.Line(
-                "if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));"
-            );
-            writer.Line($"return new {view}(batch);");
-        }
     }
 
     /// <summary>The view type, a sibling of the companion.</summary>
-    public static void EmitViewType(SourceWriter writer, EmissionContext context)
+    public static void EmitViewType(SourceWriter writer, EmissionPlan plan)
     {
-        string view = SourceNames.Identifier(ViewName(context));
-        writer.Line("/// <summary>");
-        writer.Line(
-            $"/// A validated, strongly typed view over a <c>RecordBatch</c> of {context.ModelCref}:"
+        string view = SourceNames.Identifier(plan.Target.ViewName);
+        writer.Lines(
+            $"""
+            /// <summary>
+            /// A validated, strongly typed view over a <c>RecordBatch</c> of {plan.ModelCref}:
+            /// one Apache.Arrow array per field, resolved once, with no copy. Obtain one from
+            /// <see cref="{plan.CompanionType}.View"/>. It does not own the batch.
+            /// </summary>
+            """
         );
-        writer.Line(
-            "/// one Apache.Arrow array per field, resolved once, with no copy. Obtain one from"
-        );
-        writer.Line(
-            $"/// <see cref=\"{context.Target.CompanionName}.View\"/>. It does not own the batch."
-        );
-        writer.Line("/// </summary>");
-        using (writer.Block($"{context.Target.Accessibility} sealed partial class {view}"))
+        using (writer.Block($"{plan.Target.Accessibility} sealed partial class {view}"))
         {
             // The only constructor validates: generated code is compiled into the consumer's
             // assembly, so an internal constructor taking arrays would let any code there build a
             // "validated" view over arrays from another batch, or null.
             using (writer.Block($"internal {view}({Arrow}.RecordBatch batch)"))
             {
-                writer.Line(
-                    "if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));"
+                writer.Lines(
+                    $"""
+                    if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
+                    int[] ordinals = {plan.CompanionType}.ResolveColumns(batch);
+                    Batch = batch;
+                    """
                 );
-                writer.Line(
-                    context.Plan.Fields.Count == 0
-                        ? $"{SourceNames.Identifier(context.Target.CompanionName)}.ResolveColumns(batch);"
-                        : $"int[] ordinals = {SourceNames.Identifier(context.Target.CompanionName)}.ResolveColumns(batch);"
-                );
-                writer.Line("Batch = batch;");
-                foreach (FieldPlan field in context.Plan.Fields)
+                foreach (FieldPlan field in plan.Fields)
                 {
+                    // Qualified: a member may be named like one of this constructor's locals.
                     writer.Line(
-                        $"{field.MemberIdentifier} = ({ArrowTypes.ArrayClass(field.Leaf)})batch.Column(ordinals[{field.Ordinal}]);"
+                        $"this.{field.MemberIdentifier} = {ArrowTypes.ResolvedColumn(field)};"
                     );
                 }
             }
 
-            writer.Line();
-            writer.Line("/// <summary>The batch this view reads.</summary>");
-            writer.Line($"public {Arrow}.RecordBatch Batch {{ get; }}");
-            writer.Line();
-            writer.Line("/// <summary>The number of rows.</summary>");
-            writer.Line("public int Length => Batch.Length;");
+            writer.Lines(
+                $$"""
 
-            foreach (FieldPlan field in context.Plan.Fields)
+                /// <summary>The batch this view reads.</summary>
+                public {{Arrow}}.RecordBatch Batch { get; }
+
+                /// <summary>The number of rows.</summary>
+                public int Length => Batch.Length;
+                """
+            );
+            foreach (FieldPlan field in plan.Fields)
             {
-                writer.Line();
-                writer.Line(
-                    $"/// <summary>Arrow field <c>{SourceNames.XmlText(field.FieldName)}</c> ({SourceNames.XmlText(ArrowTypes.Describe(field.Leaf))}{(field.IsNullable ? ", nullable" : "")}).</summary>"
-                );
-                writer.Line(
-                    $"public {ArrowTypes.ArrayClass(field.Leaf)} {field.MemberIdentifier} {{ get; }}"
+                string fieldName = SourceNames.XmlText(field.Member.FieldName);
+                string type = ArrowTypes.Describe(field.Leaf);
+                string nullable = field.IsNullable ? ", nullable" : "";
+                writer.Lines(
+                    $$"""
+
+                    /// <summary>Arrow field <c>{{fieldName}}</c> ({{type}}{{nullable}}).</summary>
+                    public {{ArrowTypes.ArrayClass(field.Leaf)}} {{field.MemberIdentifier}} { get; }
+                    """
                 );
             }
         }

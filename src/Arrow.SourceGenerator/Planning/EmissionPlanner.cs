@@ -21,82 +21,54 @@ internal static class EmissionPlanner
 
         if (!arrowReferenced)
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    DiagnosticDescriptors.ApacheArrowNotReferenced,
-                    parse.TargetLocation,
-                    model.Name
-                )
+            diagnostics.Report(
+                DiagnosticDescriptors.ApacheArrowNotReferenced,
+                parse.TargetLocation,
+                model.Name
             );
             return new PlanResult(null, diagnostics.ToEquatableArray());
         }
 
         var fields = new List<FieldPlan>(model.Members.Count);
-        for (int i = 0; i < model.Members.Count; i++)
+        foreach (MemberModel member in model.Members)
         {
-            MemberModel member = model.Members[i];
-            LocationInfo? site = parse
-                .Sites.FirstOrDefault(s => s.MemberName == member.Name)
-                ?.Location;
-
-            if (System.Array.IndexOf(TypedViewEmitter.ReservedMemberNames, member.Name) >= 0)
+            LocationInfo? site = parse.Sites.First(s => s.MemberName == member.Name).Location;
+            if (TypedViewEmitter.IsReserved(member.Name, model))
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.ReservedMemberName,
-                        site,
-                        member.Name,
-                        model.Name,
-                        model.Name + "ArrowView"
-                    )
-                );
-                continue;
-            }
-
-            if (
-                !TryResolveDecimal(
-                    member,
-                    model,
+                diagnostics.Report(
+                    DiagnosticDescriptors.ReservedMemberName,
                     site,
-                    diagnostics,
-                    out int precision,
-                    out int scale
-                )
+                    member.Name,
+                    model.Name,
+                    model.ViewName
+                );
+            }
+            else if (
+                DecimalProblem(member, member.Type, out int precision, out int scale) is { } problem
             )
             {
-                continue;
-            }
-
-            ArrowLeafPlan? leaf = ArrowMappingTable.TryMap(member.Type, precision, scale);
-            if (leaf is null)
-            {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.UnsupportedMemberType,
-                        site,
-                        member.Name,
-                        model.Name,
-                        member.Type.FullyQualifiedName.Replace("global::", "")
-                    )
+                diagnostics.Report(
+                    DiagnosticDescriptors.InvalidDecimal,
+                    site,
+                    member.Name,
+                    model.Name,
+                    problem
                 );
-                continue;
             }
-
-            fields.Add(
-                new FieldPlan(
-                    Ordinal: fields.Count,
-                    MemberName: member.Name,
-                    MemberIdentifier: SourceNames.Identifier(member.Name),
-                    FieldName: member.FieldName,
-                    FieldNameLiteral: SourceNames.StringLiteral(member.FieldName),
-                    ClrType: member.Type.FullyQualifiedName,
-                    IsValueType: member.Type.IsValueType,
-                    Leaf: leaf,
-                    Nulls: !member.IsNullable ? NullStrategy.Required
-                        : member.Type.IsValueType ? NullStrategy.NullableValue
-                        : NullStrategy.NullableReference
-                )
-            );
+            else if (ArrowMappingTable.TryMap(member.Type, precision, scale) is { } leaf)
+            {
+                fields.Add(new FieldPlan(fields.Count, member, leaf));
+            }
+            else
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.UnsupportedMemberType,
+                    site,
+                    member.Name,
+                    model.Name,
+                    member.Type.FullyQualifiedName.Replace("global::", "")
+                );
+            }
         }
 
         EmissionPlan? plan = diagnostics.Any(d => d.IsError)
@@ -105,55 +77,28 @@ internal static class EmissionPlanner
         return new PlanResult(plan, diagnostics.ToEquatableArray());
     }
 
-    private static bool TryResolveDecimal(
+    /// <summary>
+    /// Resolves a decimal's precision and scale, or returns what is wrong with the member's
+    /// <c>[ArrowDecimal]</c>.
+    /// </summary>
+    private static string? DecimalProblem(
         MemberModel member,
-        TargetModel model,
-        LocationInfo? site,
-        List<DiagnosticInfo> diagnostics,
+        TypeRef storage,
         out int precision,
         out int scale
     )
     {
-        precision = ArrowMappingTable.DefaultDecimalPrecision;
-        scale = ArrowMappingTable.DefaultDecimalScale;
-        if (!member.Annotations.HasDecimal)
-        {
-            return true;
-        }
-
-        string? problem;
-        if (member.Type.Kind != ClrTypeKind.Decimal)
-        {
-            problem = "[ArrowDecimal] applies only to decimal members";
-        }
-        else
-        {
-            precision = member.Annotations.DecimalPrecision ?? 0;
-            scale = member.Annotations.DecimalScale ?? -1;
-            problem =
-                precision is < 1 or > ArrowMappingTable.MaxDecimal128Precision
-                    ? $"precision {precision} is outside 1..{ArrowMappingTable.MaxDecimal128Precision}"
-                : scale < 0 || scale > precision
-                    ? $"scale {scale} is outside 0..{precision} (the precision)"
-                : scale > ArrowMappingTable.MaxClrDecimalScale
-                    ? $"scale {scale} exceeds {ArrowMappingTable.MaxClrDecimalScale}, the largest scale System.Decimal can represent"
-                : null;
-        }
-
-        if (problem is null)
-        {
-            return true;
-        }
-
-        diagnostics.Add(
-            DiagnosticInfo.Create(
-                DiagnosticDescriptors.InvalidDecimal,
-                site,
-                member.Name,
-                model.Name,
-                problem
-            )
-        );
-        return false;
+        MemberAnnotations annotations = member.Annotations;
+        precision = annotations.DecimalPrecision ?? ArrowMappingTable.DefaultDecimalPrecision;
+        scale = annotations.DecimalScale ?? ArrowMappingTable.DefaultDecimalScale;
+        return !annotations.HasDecimal ? null
+            : storage.Kind != ClrTypeKind.Decimal ? "[ArrowDecimal] applies only to decimal members"
+            : precision is < 1 or > ArrowMappingTable.MaxDecimal128Precision
+                ? $"precision {precision} is outside 1..{ArrowMappingTable.MaxDecimal128Precision}"
+            : scale < 0 || scale > precision
+                ? $"scale {scale} is outside 0..{precision} (the precision)"
+            : scale > ArrowMappingTable.MaxClrDecimalScale
+                ? $"scale {scale} exceeds {ArrowMappingTable.MaxClrDecimalScale}, the largest scale System.Decimal can represent"
+            : null;
     }
 }

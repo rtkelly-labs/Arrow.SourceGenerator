@@ -103,7 +103,7 @@ internal static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor ReservedMemberName = Error(
         "ARROW021",
         "Member name is reserved by the generated view",
-        "Member '{0}' of '{1}' cannot be named '{0}': the generated '{2}' already has a member of that name; rename it, or keep the Arrow field name with [ArrowColumn(\"{0}\")] on a differently named member"
+        "Member '{0}' of '{1}' cannot be named '{0}': the generated '{2}' reserves that name; rename it, or keep the Arrow field name with [ArrowColumn(\"{0}\")] on a differently named member"
     );
 
     private static DiagnosticDescriptor Error(string id, string title, string message) =>

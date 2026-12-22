@@ -85,11 +85,26 @@ public sealed class DiagnosticTests
     [Theory]
     [InlineData("Batch")]
     [InlineData("Length")]
+    [InlineData("OrderArrowView")]
     public void MemberNamesReservedByTheView(string name) =>
         ShouldReport(
             $"[ArrowSerializable] public partial class Order {{ public int {name} {{ get; set; }} }}",
             "ARROW021"
         );
+
+    /// <summary>Names the view's own code uses: its companion, and its constructor's locals.</summary>
+    [Theory]
+    [InlineData("OrderArrow")]
+    [InlineData("batch")]
+    [InlineData("ordinals")]
+    public void MemberNamesTheViewUsesInternallyStillCompile(string name)
+    {
+        GeneratorOutcome outcome = Run(
+            $"[ArrowSerializable] public partial class Order {{ public int {name} {{ get; set; }} }}"
+        );
+        outcome.GeneratorDiagnostics.ShouldBeEmpty();
+        outcome.CompilationProblems.ShouldBeEmpty();
+    }
 
     [Fact]
     public void NoMappedMembersIsAWarningAndStillEmits() =>
