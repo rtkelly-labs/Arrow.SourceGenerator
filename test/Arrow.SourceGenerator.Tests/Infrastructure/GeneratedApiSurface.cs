@@ -100,6 +100,10 @@ internal static class GeneratedApiSurface
                 {
                     Visit(ns.Members, $"{container}{ns.Name}.");
                 }
+                else if (member is TypeDeclarationSyntax type && IsReopenedContainer(type))
+                {
+                    Visit(type.Members, $"{container}{type.Identifier.Text}.");
+                }
                 else if (IsVisible(member.Modifiers))
                 {
                     VisitVisible(member, Modifiers(member.Modifiers), container);
@@ -220,6 +224,13 @@ internal static class GeneratedApiSurface
         || (
             modifiers.Any(SyntaxKind.ProtectedKeyword) && !modifiers.Any(SyntaxKind.PrivateKeyword)
         );
+
+    /// <summary>
+    /// A <c>partial</c> declaration with no accessibility: a containing type the generator
+    /// re-opened. The user's own part declares it, so only its members are generated API.
+    /// </summary>
+    private static bool IsReopenedContainer(TypeDeclarationSyntax type) =>
+        type.Modifiers is [{ RawKind: (int)SyntaxKind.PartialKeyword }];
 
     private static bool IsHidden(SyntaxTokenList modifiers) =>
         modifiers.Any(SyntaxKind.PrivateKeyword)
