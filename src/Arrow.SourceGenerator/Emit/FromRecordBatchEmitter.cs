@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Collections.Generic;
 using System.Linq;
 using Arrow.SourceGenerator.Planning;
 
@@ -22,96 +22,35 @@ internal static class FromRecordBatchEmitter
     private const string Arrow = ArrowTypes.Arrow;
     private const string Types = ArrowTypes.Types;
 
-    public static void Emit(SourceWriter writer, EmissionContext context)
+    public static void Emit(SourceWriter writer, EmissionPlan plan)
     {
-        string model = context.ModelType;
+        const string enumerable = "global::System.Collections.Generic.IEnumerable";
 
-        writer.Line("/// <summary>");
-        writer.Line(
-            $"/// Materialises every row of <paramref name=\"batch\"/> as {context.ModelCref}."
+        writer.Lines(
+            $"""
+            /// <summary>
+            /// Materialises every row of <paramref name="batch"/> as {plan.ModelCref}.
+            /// Fields are matched by name, so extra fields and field order do not matter.
+            /// </summary>
+            /// <param name="batch">The batch. It is read, never retained or disposed.</param>
+            /// <exception cref="global::System.IO.InvalidDataException">The batch does not match
+            /// <see cref="Schema"/> (every mismatch is listed), is structurally malformed, or holds a
+            /// value outside the range of its CLR type.</exception>
+            """
         );
-        writer.Line(
-            "/// Fields are matched by name, so extra fields and field order do not matter."
-        );
-        writer.Line("/// </summary>");
-        writer.Line(
-            "/// <param name=\"batch\">The batch. It is read, never retained or disposed.</param>"
-        );
-        writer.Line(
-            "/// <exception cref=\"global::System.IO.InvalidDataException\">The batch does not match"
-        );
-        writer.Line(
-            "/// <see cref=\"Schema\"/> (every mismatch is listed), is structurally malformed, or holds a"
-        );
-        writer.Line("/// value outside the range of its CLR type.</exception>");
-        using (writer.Block($"public static {model}[] FromRecordBatch({Arrow}.RecordBatch batch)"))
+        using (
+            writer.Block(
+                $"public static {plan.ModelType}[] FromRecordBatch({Arrow}.RecordBatch batch)"
+            )
+        )
         {
             writer.Line(
                 "if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));"
             );
-            writer.Line("return ReadRecordBatch(batch);");
-        }
-
-        writer.Line();
-        writer.Line("/// <summary>");
-        writer.Line(
-            $"/// Materialises the rows of each batch in turn, lazily. Each batch is validated when it"
-        );
-        writer.Line("/// is reached; batches are read, never retained or disposed.");
-        writer.Line("/// </summary>");
-        writer.Line("/// <param name=\"batches\">The batches, enumerated once.</param>");
-        using (
-            writer.Block(
-                $"public static global::System.Collections.Generic.IEnumerable<{model}> FromRecordBatches(global::System.Collections.Generic.IEnumerable<{Arrow}.RecordBatch> batches)"
-            )
-        )
-        {
-            writer.Line(
-                "if (batches is null) throw new global::System.ArgumentNullException(nameof(batches));"
-            );
-            writer.Line("return FromRecordBatchesIterator(batches);");
-        }
-
-        writer.Line();
-        using (
-            writer.Block(
-                $"private static global::System.Collections.Generic.IEnumerable<{model}> FromRecordBatchesIterator(global::System.Collections.Generic.IEnumerable<{Arrow}.RecordBatch> batches)"
-            )
-        )
-        {
-            using (writer.Block("foreach (var batch in batches)"))
-            {
-                writer.Line(
-                    "if (batch is null) throw new global::System.ArgumentException(\"The batch sequence contains a null batch.\", nameof(batches));"
-                );
-                using (writer.Block($"foreach (var row in ReadRecordBatch(batch))"))
-                {
-                    writer.Line("yield return row;");
-                }
-            }
-        }
-
-        writer.Line();
-        EmitRead(writer, context);
-        writer.Line();
-        EmitValidation(writer, context);
-    }
-
-    private static void EmitRead(SourceWriter writer, EmissionContext context)
-    {
-        using (
-            writer.Block(
-                $"private static {context.ModelType}[] ReadRecordBatch({Arrow}.RecordBatch batch)"
-            )
-        )
-        {
             writer.Line("int[] ordinals = ResolveColumns(batch);");
-            foreach (FieldPlan field in context.Plan.Fields)
+            foreach (FieldPlan field in plan.Fields)
             {
-                string array = ArrowTypes.ArrayClass(field.Leaf);
-                writer.Line(
-                    $"var c{field.Ordinal} = ({array})batch.Column(ordinals[{field.Ordinal}]);"
-                );
+                writer.Line($"var c{field.Ordinal} = {ArrowTypes.ResolvedColumn(field)};");
                 if (HoistsValues(field))
                 {
                     writer.Line(
@@ -120,15 +59,48 @@ internal static class FromRecordBatchEmitter
                 }
             }
 
-            writer.Line("int length = batch.Length;");
-            writer.Line($"var rows = new {context.ModelType}[length];");
-            using (writer.Block("for (int i = 0; i < length; i++)"))
+            writer.Lines(
+                $$"""
+                int length = batch.Length;
+                var rows = new {{plan.ModelType}}[length];
+                for (int i = 0; i < length; i++)
+                {
+                    rows[i] = {{Construction(plan)}};
+                }
+                return rows;
+                """
+            );
+        }
+
+        writer.Lines(
+            $$"""
+
+            /// <summary>
+            /// Materialises the rows of each batch in turn, lazily. Each batch is validated when it
+            /// is reached; batches are read, never retained or disposed.
+            /// </summary>
+            /// <param name="batches">The batches, enumerated once.</param>
+            public static {{enumerable}}<{{plan.ModelType}}> FromRecordBatches({{enumerable}}<{{Arrow}}.RecordBatch> batches)
             {
-                writer.Line($"rows[i] = {Construction(context)};");
+                if (batches is null) throw new global::System.ArgumentNullException(nameof(batches));
+                return FromRecordBatchesIterator(batches);
             }
 
-            writer.Line("return rows;");
-        }
+            private static {{enumerable}}<{{plan.ModelType}}> FromRecordBatchesIterator({{enumerable}}<{{Arrow}}.RecordBatch> batches)
+            {
+                foreach (var batch in batches)
+                {
+                    if (batch is null) throw new global::System.ArgumentException("The batch sequence contains a null batch.", nameof(batches));
+                    foreach (var row in FromRecordBatch(batch))
+                    {
+                        yield return row;
+                    }
+                }
+            }
+
+            """
+        );
+        EmitValidation(writer, plan);
     }
 
     /// <summary>
@@ -138,192 +110,127 @@ internal static class FromRecordBatchEmitter
     private static bool HoistsValues(FieldPlan field) =>
         field.Leaf.StorageType.Length > 0 && field.Leaf.Conversion != ConversionStrategy.Boolean;
 
-    private static string Construction(EmissionContext context)
+    private static string Construction(EmissionPlan plan)
     {
-        var bound = context.Target.Construction.ConstructorParameters;
+        var bound = plan.Target.Construction.ConstructorParameters;
         string arguments = string.Join(
             ", ",
-            bound.Select(name =>
-                ReadExpression(context.Plan.Fields.Single(f => f.MemberName == name))
-            )
+            bound.Select(name => ReadExpression(plan.Fields.Single(f => f.Member.Name == name)))
         );
-        string[] initializers = context
-            .Plan.Fields.Where(f => !bound.Contains(f.MemberName, System.StringComparer.Ordinal))
-            .Select(f => $"{f.MemberIdentifier} = {ReadExpression(f)}")
-            .ToArray();
-
-        string construct = $"new {context.ModelType}({arguments})";
-        return initializers.Length == 0
-            ? construct
-            : construct + " { " + string.Join(", ", initializers) + " }";
+        string initializers = string.Join(
+            ", ",
+            plan.Fields.Where(f => !bound.Contains(f.Member.Name, System.StringComparer.Ordinal))
+                .Select(f => $"{f.MemberIdentifier} = {ReadExpression(f)}")
+        );
+        string construct = $"new {plan.ModelType}({arguments})";
+        return initializers.Length == 0 ? construct : $"{construct} {{ {initializers} }}";
     }
 
     /// <summary>The expression reading row <c>i</c> of a field as its CLR member type.</summary>
     private static string ReadExpression(FieldPlan field)
     {
-        string c = "c" + field.Ordinal.ToString(CultureInfo.InvariantCulture);
-        string v = "v" + field.Ordinal.ToString(CultureInfo.InvariantCulture);
+        string c = $"c{field.Ordinal}";
+        string v = $"v{field.Ordinal}[i]";
         string name = field.FieldNameLiteral;
         string value = field.Leaf.Conversion switch
         {
-            ConversionStrategy.Direct => $"{v}[i]",
-            ConversionStrategy.EnumUnderlying => $"({field.ClrType}){v}[i]",
+            ConversionStrategy.Direct => v,
+            ConversionStrategy.EnumUnderlying => $"({field.Storage.FullyQualifiedName}){v}",
             ConversionStrategy.Boolean => $"{c}.GetValue(i).GetValueOrDefault()",
             ConversionStrategy.Utf8 => $"{c}.GetString(i)!",
             ConversionStrategy.Binary => $"{c}.GetBytes(i).ToArray()",
-            ConversionStrategy.Decimal128 =>
-                $"ReadDecimal({c}, i, {name}, {field.Leaf.Scale.ToString(CultureInfo.InvariantCulture)})",
-            ConversionStrategy.DateOnlyDays => $"ToDateOnly({v}[i], i, {name})",
-            ConversionStrategy.TimeOnlyMicroseconds => $"ToTimeOnly({v}[i], i, {name})",
-            ConversionStrategy.DateTimeWallClockMicroseconds => $"ToDateTime({v}[i], i, {name})",
+            ConversionStrategy.Decimal128 => $"ReadDecimal({c}, i, {name}, {field.Leaf.Scale})",
+            ConversionStrategy.DateOnlyDays => $"ToDateOnly({v}, i, {name})",
+            ConversionStrategy.TimeOnlyMicroseconds => $"ToTimeOnly({v}, i, {name})",
+            ConversionStrategy.DateTimeWallClockMicroseconds =>
+                $"new global::System.DateTime(ToTicks({v}, i, {name}, \"System.DateTime\"), global::System.DateTimeKind.Unspecified)",
             ConversionStrategy.DateTimeOffsetUtcMicroseconds =>
-                $"ToDateTimeOffset({v}[i], i, {name})",
-            ConversionStrategy.TimeSpanMicroseconds => $"ToTimeSpan({v}[i], i, {name})",
-            ConversionStrategy.GuidBigEndian => $"ReadGuidBigEndian({c}.GetBytes(i))",
+                $"new global::System.DateTimeOffset(ToTicks({v}, i, {name}, \"System.DateTimeOffset\"), global::System.TimeSpan.Zero)",
+            ConversionStrategy.TimeSpanMicroseconds => $"ToTimeSpan({v}, i, {name})",
+            ConversionStrategy.GuidBigEndian =>
+                $"new global::System.Guid({c}.GetBytes(i), bigEndian: true)",
             _ => throw new System.ArgumentOutOfRangeException(nameof(field)),
         };
 
-        string memberType = field.ClrType;
         if (field.Adapter is { } adapter)
         {
             value = $"{adapter.AdapterType}.FromStorage({value})";
-            memberType = adapter.DomainType;
         }
 
-        return field.Nulls switch
-        {
-            NullStrategy.Required => value,
-            NullStrategy.NullableValue => $"{c}.IsNull(i) ? null : ({memberType}?){value}",
-            _ => $"{c}.IsNull(i) ? null : {value}",
-        };
+        return !field.IsNullable ? value
+            : field.Member.Type.IsValueType
+                ? $"{c}.IsNull(i) ? null : ({field.Member.Type.FullyQualifiedName}?){value}"
+            : $"{c}.IsNull(i) ? null : {value}";
     }
 
-    private static void EmitValidation(SourceWriter writer, EmissionContext context)
+    private static void EmitValidation(SourceWriter writer, EmissionPlan plan)
     {
-        writer.Line("/// <summary>");
-        writer.Line(
-            "/// Checks every assumption the reader makes about <paramref name=\"batch\"/> and returns the"
+        writer.Lines(
+            """
+            /// <summary>
+            /// Checks every assumption the reader makes about <paramref name="batch"/> and returns the
+            /// column ordinal of each field. Throws once, listing every problem found.
+            /// </summary>
+            """
         );
-        writer.Line("/// column ordinal of each field. Throws once, listing every problem found.");
-        writer.Line("/// </summary>");
         // Internal, not private: the typed view's constructor validates through it, so no path
         // can build a view over unchecked arrays.
         using (writer.Block($"internal static int[] ResolveColumns({Arrow}.RecordBatch batch)"))
         {
-            writer.Line($"var ordinals = new int[{context.Plan.Fields.Count}];");
+            writer.Line($"var ordinals = new int[{plan.Fields.Count}];");
             writer.Line("global::System.Collections.Generic.List<string>? errors = null;");
-            foreach (FieldPlan field in context.Plan.Fields)
+            foreach (FieldPlan field in plan.Fields)
             {
-                writer.Line();
-                writer.Line($"// {SourceNames.CommentText(field.FieldName)}");
-                using (writer.Block(""))
+                writer.Lines(
+                    $$"""
+
+                    // {{SourceNames.CommentText(field.Member.FieldName)}}
+                    {
+                        int index = FindField(batch, {{field.FieldNameLiteral}}, ref errors);
+                        ordinals[{{field.Ordinal}}] = index;
+                        if (index >= 0)
+                        {
+                            {{Arrow}}.IArrowArray column = batch.Column(index);
+                            string? problem = {{string.Join(
+                        "\n            ?? ",
+                        Checks(field)
+                    )}};
+                            if (problem is not null) AddError(ref errors, {{field.FieldNameLiteral}}, problem);
+                        }
+                    }
+                    """
+                );
+            }
+
+            writer.Lines(
+                $$"""
+
+                if (errors is not null)
                 {
-                    EmitFieldValidation(writer, field);
+                    throw new global::System.IO.InvalidDataException("The RecordBatch does not match the generated Arrow schema of " + {{SourceNames.StringLiteral(
+                    plan.Target.Name
+                )}} + ": " + string.Join("; ", errors) + ".");
                 }
-            }
-
-            writer.Line();
-            using (writer.Block("if (errors is not null)"))
-            {
-                writer.Line(
-                    $"throw new global::System.IO.InvalidDataException(\"The RecordBatch does not match the generated Arrow schema of \" + {SourceNames.StringLiteral(context.Target.Name)} + \": \" + string.Join(\"; \", errors) + \".\");"
-                );
-            }
-
-            writer.Line("return ordinals;");
-        }
-    }
-
-    private static void EmitFieldValidation(SourceWriter writer, FieldPlan field)
-    {
-        string name = field.FieldNameLiteral;
-        string expected = SourceNames.StringLiteral(ArrowTypes.Describe(field.Leaf));
-        writer.Line($"int index = FindField(batch, {name}, ref errors);");
-        writer.Line($"ordinals[{field.Ordinal}] = index;");
-        using (writer.Block("if (index >= 0)"))
-        {
-            writer.Line($"{Arrow}.IArrowArray column = batch.Column(index);");
-            string? parameterCheck = ParameterCheck(field.Leaf, "type", "");
-            // The same type id is not the same type: the schema field must carry the parameters
-            // the values are decoded with, not only the array (a schema that claims
-            // Decimal128(18, 2) over (18, 4) data misdescribes every value).
-            string? declaredCheck = ParameterCheck(field.Leaf, "declared", "declared");
-            if (parameterCheck is not null)
-            {
-                writer.Line($"{Types}.IArrowType type = column.Data.DataType;");
-                writer.Line(
-                    $"{Types}.IArrowType declared = batch.Schema.FieldsList[index].DataType;"
-                );
-            }
-
-            writer.Line(
-                $"string? problem = CheckColumnShape(batch, index, column, {Types}.ArrowTypeId.{TypeId(field.Leaf)}, {expected})"
+                return ordinals;
+                """
             );
-            if (parameterCheck is not null)
-            {
-                writer.Line($"    ?? {parameterCheck}");
-                writer.Line(
-                    $"    ?? ({declaredCheck} is string declaredProblem ? \"has a schema field whose type disagrees with its column: \" + declaredProblem : null)"
-                );
-            }
-
-            writer.Line($"    ?? {StructureCheck(field)}");
-            if (!field.IsNullable)
-            {
-                writer.Line(
-                    "    ?? (column.NullCount > 0 ? \"is non-nullable but holds \" + column.NullCount + \" null value(s)\" : null)"
-                );
-            }
-
-            writer.Line("    ;");
-            writer.Line($"if (problem is not null) AddError(ref errors, {name}, problem);");
         }
     }
-
-    private static string TypeId(ArrowLeafPlan leaf) =>
-        leaf.Kind switch
-        {
-            ArrowLogicalKind.Utf8 => "String",
-            ArrowLogicalKind.Time64Microsecond => "Time64",
-            ArrowLogicalKind.TimestampMicrosecond => "Timestamp",
-            ArrowLogicalKind.TimestampMicrosecondUtc => "Timestamp",
-            ArrowLogicalKind.DurationMicrosecond => "Duration",
-            ArrowLogicalKind.FixedSizeBinary16 => "FixedSizedBinary",
-            _ => leaf.Kind.ToString(),
-        };
 
     /// <summary>
-    /// Type-parameter checks: evaluated only once the type id is known to match. Written against
-    /// the C# expression <paramref name="type"/>; <paramref name="prefix"/> keeps the pattern
-    /// variables of two checks in one statement distinct.
+    /// The checks of one column, in order. Each is an expression that is null when the column
+    /// passes, and is evaluated only when every check before it passed.
     /// </summary>
-    private static string? ParameterCheck(ArrowLeafPlan leaf, string type, string prefix) =>
-        leaf.Kind switch
+    private static IEnumerable<string> Checks(FieldPlan field)
+    {
+        string expected = SourceNames.StringLiteral(ArrowTypes.Describe(field.Leaf));
+        yield return $"CheckColumnShape(batch, index, column, {Types}.ArrowTypeId.{TypeId(field.Leaf)}, {expected})";
+        if (ParameterMismatch(field.Leaf) is { } mismatch)
         {
-            ArrowLogicalKind.Decimal128 => string.Format(
-                CultureInfo.InvariantCulture,
-                "({3} is {0}.Decimal128Type {4}d && ({4}d.Precision != {1} || {4}d.Scale != {2}) ? \"expected Decimal128({1}, {2}), found Decimal128(\" + {4}d.Precision + \", \" + {4}d.Scale + \")\" : null)",
-                Types,
-                leaf.Precision,
-                leaf.Scale,
-                type,
-                prefix
-            ),
-            ArrowLogicalKind.Time64Microsecond =>
-                $"({type} is {Types}.Time64Type {prefix}t && {prefix}t.Unit != {Types}.TimeUnit.Microsecond ? \"expected unit Microsecond, found \" + {prefix}t.Unit : null)",
-            ArrowLogicalKind.TimestampMicrosecond =>
-                $"({type} is {Types}.TimestampType {prefix}t && {prefix}t.Unit != {Types}.TimeUnit.Microsecond ? \"expected unit Microsecond, found \" + {prefix}t.Unit : {type} is {Types}.TimestampType {prefix}z && !string.IsNullOrEmpty({prefix}z.Timezone) ? \"expected a wall-clock timestamp with no timezone, found timezone '\" + {prefix}z.Timezone + \"'; map an instant to DateTimeOffset\" : null)",
-            ArrowLogicalKind.TimestampMicrosecondUtc =>
-                $"({type} is {Types}.TimestampType {prefix}t && {prefix}t.Unit != {Types}.TimeUnit.Microsecond ? \"expected unit Microsecond, found \" + {prefix}t.Unit : {type} is {Types}.TimestampType {prefix}z && string.IsNullOrEmpty({prefix}z.Timezone) ? \"expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime\" : null)",
-            ArrowLogicalKind.DurationMicrosecond =>
-                $"({type} is {Types}.DurationType {prefix}t && {prefix}t.Unit != {Types}.TimeUnit.Microsecond ? \"expected unit Microsecond, found \" + {prefix}t.Unit : null)",
-            ArrowLogicalKind.FixedSizeBinary16 =>
-                $"({type} is {Types}.FixedSizeBinaryType {prefix}f && {prefix}f.ByteWidth != 16 ? \"expected FixedSizeBinary(16), found FixedSizeBinary(\" + {prefix}f.ByteWidth + \")\" : null)",
-            _ => null,
-        };
+            yield return $"CheckTypeParameters(batch, index, column, static type => {mismatch})";
+        }
 
-    private static string StructureCheck(FieldPlan field) =>
-        field.Leaf.Conversion switch
+        yield return field.Leaf.Conversion switch
         {
             ConversionStrategy.Utf8 or ConversionStrategy.Binary =>
                 $"CheckOffsets(({Arrow}.BinaryArray)column)",
@@ -332,4 +239,40 @@ internal static class FromRecordBatchEmitter
                 "CheckFixedWidth(column, 16)",
             _ => $"CheckFixedWidth(column, sizeof({field.Leaf.StorageType}))",
         };
+        if (!field.IsNullable)
+        {
+            yield return "(column.NullCount > 0 ? \"is non-nullable but holds \" + column.NullCount + \" null value(s)\" : null)";
+        }
+    }
+
+    // Apache.Arrow spells this one member differently from its type and array classes.
+    private static string TypeId(ArrowLeafPlan leaf) =>
+        leaf.Kind == ArrowLogicalKind.FixedSizeBinary16
+            ? "FixedSizedBinary"
+            : ArrowTypes.BaseName(leaf);
+
+    /// <summary>
+    /// For a parameterised type, an expression over <c>type</c> describing how its parameters
+    /// differ from the mapped ones, or null when they agree.
+    /// </summary>
+    private static string? ParameterMismatch(ArrowLeafPlan leaf)
+    {
+        string typeClass = $"{Types}.{ArrowTypes.BaseName(leaf)}Type";
+        string unit =
+            $"type is {typeClass} t && t.Unit != {Types}.TimeUnit.Microsecond ? \"expected unit Microsecond, found \" + t.Unit : ";
+        return leaf.Kind switch
+        {
+            ArrowLogicalKind.Decimal128 =>
+                $"type is {typeClass} d && (d.Precision != {leaf.Precision} || d.Scale != {leaf.Scale}) ? \"expected {ArrowTypes.Describe(leaf)}, found Decimal128(\" + d.Precision + \", \" + d.Scale + \")\" : null",
+            ArrowLogicalKind.Time64Microsecond or ArrowLogicalKind.DurationMicrosecond =>
+                $"{unit}null",
+            ArrowLogicalKind.TimestampMicrosecond =>
+                $"{unit}type is {typeClass} z && !string.IsNullOrEmpty(z.Timezone) ? \"expected a wall-clock timestamp with no timezone, found timezone '\" + z.Timezone + \"'; map an instant to DateTimeOffset\" : null",
+            ArrowLogicalKind.TimestampMicrosecondUtc =>
+                $"{unit}type is {typeClass} z && string.IsNullOrEmpty(z.Timezone) ? \"expected an instant (a timestamp with a timezone), found a wall-clock timestamp; map it to DateTime\" : null",
+            ArrowLogicalKind.FixedSizeBinary16 =>
+                $"type is {typeClass} f && f.ByteWidth != 16 ? \"expected FixedSizeBinary(16), found FixedSizeBinary(\" + f.ByteWidth + \")\" : null",
+            _ => null,
+        };
+    }
 }

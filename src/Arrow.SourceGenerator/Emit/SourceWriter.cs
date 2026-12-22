@@ -29,15 +29,22 @@ internal sealed class SourceWriter
     }
 
     /// <summary>
-    /// Writes <paramref name="header"/> (if any) and <c>{</c>; disposing the scope writes <c>}</c>.
+    /// Writes a multi-line template, usually a raw string literal, at the current indentation.
     /// </summary>
-    public Scope Block(string header, string closing = "}")
+    public SourceWriter Lines(string template)
     {
-        if (header.Length > 0)
+        foreach (string line in template.Split('\n'))
         {
-            Line(header);
+            Line(line.TrimEnd('\r'));
         }
 
+        return this;
+    }
+
+    /// <summary>Writes <paramref name="header"/> and <c>{</c>; disposing the scope writes <c>}</c>.</summary>
+    public Scope Block(string header, string closing = "}")
+    {
+        Line(header);
         Line("{");
         _depth++;
         return new Scope(this, closing);

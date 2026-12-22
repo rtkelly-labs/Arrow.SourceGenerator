@@ -14,9 +14,6 @@ namespace Arrow.SourceGenerator.Planning;
 /// </summary>
 internal static class EmissionPlanner
 {
-    public static PlanResult Plan(ParseResult parse, bool arrowReferenced) =>
-        Plan(parse, arrowReferenced, AdapterRegistry.Empty);
-
     public static PlanResult Plan(ParseResult parse, bool arrowReferenced, AdapterRegistry registry)
     {
         TargetModel model = parse.Model!;
@@ -24,113 +21,84 @@ internal static class EmissionPlanner
 
         if (!arrowReferenced)
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    DiagnosticDescriptors.ApacheArrowNotReferenced,
-                    parse.TargetLocation,
-                    model.Name
-                )
+            diagnostics.Report(
+                DiagnosticDescriptors.ApacheArrowNotReferenced,
+                parse.TargetLocation,
+                model.Name
             );
             return new PlanResult(null, diagnostics.ToEquatableArray());
         }
 
         var fields = new List<FieldPlan>(model.Members.Count);
-        for (int i = 0; i < model.Members.Count; i++)
+        foreach (MemberModel member in model.Members)
         {
-            MemberModel member = model.Members[i];
-            LocationInfo? site = parse
-                .Sites.FirstOrDefault(s => s.MemberName == member.Name)
-                ?.Location;
-
-            if (System.Array.IndexOf(TypedViewEmitter.ReservedMemberNames, member.Name) >= 0)
+            LocationInfo? site = parse.Sites.First(s => s.MemberName == member.Name).Location;
+            if (TypedViewEmitter.IsReserved(member.Name, model))
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.ReservedMemberName,
-                        site,
-                        member.Name,
-                        model.Name,
-                        model.Name + "ArrowView"
+                diagnostics.Report(
+                    DiagnosticDescriptors.ReservedMemberName,
+                    site,
+                    member.Name,
+                    model.Name,
+                    model.ViewName
+                );
+                continue;
+            }
+
+            List<AdapterRegistration> registered = RegisteredAdapters(member, registry);
+            if (registered.Count > 1)
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.AmbiguousAdapter,
+                    site,
+                    member.Name,
+                    model.Name,
+                    Display(member.Type.FullyQualifiedName),
+                    string.Join(
+                        ", ",
+                        registered.Select(r => $"'{Display(r.Adapter.AdapterType)}' ({r.Source})")
                     )
                 );
                 continue;
             }
 
-            if (
-                !TryResolveAdapter(
-                    member,
-                    model,
-                    registry,
-                    site,
-                    diagnostics,
-                    out AdapterModel? adapter
-                )
-            )
-            {
-                continue;
-            }
-
+            AdapterModel? adapter =
+                member.Annotations.ExplicitAdapter ?? registered.FirstOrDefault()?.Adapter;
             TypeRef storage = adapter?.Surrogate ?? member.Type;
-            if (
-                !TryResolveDecimal(
-                    member,
-                    storage,
-                    model,
+            if (DecimalProblem(member, storage, out int precision, out int scale) is { } problem)
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.InvalidDecimal,
                     site,
-                    diagnostics,
-                    out int precision,
-                    out int scale
-                )
-            )
-            {
-                continue;
-            }
-
-            ArrowLeafPlan? leaf = ArrowMappingTable.TryMap(storage, precision, scale);
-            if (leaf is null)
-            {
-                diagnostics.Add(
-                    adapter is null
-                        ? DiagnosticInfo.Create(
-                            DiagnosticDescriptors.UnsupportedMemberType,
-                            site,
-                            member.Name,
-                            model.Name,
-                            Display(member.Type.FullyQualifiedName)
-                        )
-                        : DiagnosticInfo.Create(
-                            DiagnosticDescriptors.UnsupportedSurrogate,
-                            site,
-                            Display(adapter.AdapterType),
-                            member.Name,
-                            Display(storage.FullyQualifiedName)
-                        )
+                    member.Name,
+                    model.Name,
+                    problem
                 );
-                continue;
             }
-
-            fields.Add(
-                new FieldPlan(
-                    Ordinal: fields.Count,
-                    MemberName: member.Name,
-                    MemberIdentifier: SourceNames.Identifier(member.Name),
-                    FieldName: member.FieldName,
-                    FieldNameLiteral: SourceNames.StringLiteral(member.FieldName),
-                    ClrType: storage.FullyQualifiedName,
-                    IsValueType: storage.IsValueType,
-                    Leaf: leaf,
-                    Nulls: !member.IsNullable ? NullStrategy.Required
-                        : member.Type.IsValueType ? NullStrategy.NullableValue
-                        : NullStrategy.NullableReference,
-                    Adapter: adapter is null
-                        ? null
-                        : new AdapterPlan(
-                            adapter.AdapterType,
-                            member.Type.FullyQualifiedName,
-                            member.Type.IsValueType
-                        )
-                )
-            );
+            else if (ArrowMappingTable.TryMap(storage, precision, scale) is { } leaf)
+            {
+                fields.Add(new FieldPlan(fields.Count, member, leaf, adapter));
+            }
+            else if (adapter is not null)
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.UnsupportedSurrogate,
+                    site,
+                    Display(adapter.AdapterType),
+                    member.Name,
+                    Display(storage.FullyQualifiedName)
+                );
+            }
+            else
+            {
+                diagnostics.Report(
+                    DiagnosticDescriptors.UnsupportedMemberType,
+                    site,
+                    member.Name,
+                    model.Name,
+                    Display(member.Type.FullyQualifiedName)
+                );
+            }
         }
 
         EmissionPlan? plan = diagnostics.Any(d => d.IsError)
@@ -140,113 +108,55 @@ internal static class EmissionPlanner
     }
 
     /// <summary>
-    /// Adapter precedence (docs/04-ADAPTERS.md): the member's own <c>[ArrowAdapter]</c>; otherwise,
-    /// for a type with no built-in mapping, a registration in the compiling assembly, then one in a
-    /// referenced assembly. Two registrations at the deciding tier are ambiguous, never resolved by
-    /// order.
+    /// The registrations that decide a member with no <c>[ArrowAdapter]</c> and no built-in mapping
+    /// (docs/04-ADAPTERS.md): those in the compiling assembly, else those in referenced assemblies.
+    /// More than one at the deciding tier is ambiguous, never resolved by order.
     /// </summary>
-    private static bool TryResolveAdapter(
+    private static List<AdapterRegistration> RegisteredAdapters(
         MemberModel member,
-        TargetModel model,
-        AdapterRegistry registry,
-        LocationInfo? site,
-        List<DiagnosticInfo> diagnostics,
-        out AdapterModel? adapter
+        AdapterRegistry registry
     )
     {
-        adapter = member.Annotations.ExplicitAdapter;
-        if (adapter is not null || ArrowMappingTable.HasBuiltIn(member.Type))
+        if (
+            member.Annotations.ExplicitAdapter is not null
+            || ArrowMappingTable.HasBuiltIn(member.Type)
+        )
         {
-            return true;
+            return [];
         }
 
-        for (int tier = 0; tier <= 1; tier++)
-        {
-            var matches = registry
-                .Registrations.Where(r =>
-                    r.Tier == tier && r.Adapter.DomainType == member.Type.FullyQualifiedName
-                )
-                .ToList();
-            if (matches.Count == 1)
-            {
-                adapter = matches[0].Adapter;
-                return true;
-            }
-
-            if (matches.Count > 1)
-            {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.AmbiguousAdapter,
-                        site,
-                        member.Name,
-                        model.Name,
-                        Display(member.Type.FullyQualifiedName),
-                        string.Join(
-                            ", ",
-                            matches.Select(m => $"'{Display(m.Adapter.AdapterType)}' ({m.Source})")
-                        )
-                    )
-                );
-                return false;
-            }
-        }
-
-        return true;
+        var matches = registry
+            .Registrations.Where(r =>
+                r.Adapter.Domain.FullyQualifiedName == member.Type.FullyQualifiedName
+            )
+            .ToList();
+        return matches.FindAll(r => r.Tier == matches.Min(m => m.Tier));
     }
 
     private static string Display(string fullyQualified) => fullyQualified.Replace("global::", "");
 
-    private static bool TryResolveDecimal(
+    /// <summary>
+    /// Resolves a decimal's precision and scale, or returns what is wrong with the member's
+    /// <c>[ArrowDecimal]</c>.
+    /// </summary>
+    private static string? DecimalProblem(
         MemberModel member,
         TypeRef storage,
-        TargetModel model,
-        LocationInfo? site,
-        List<DiagnosticInfo> diagnostics,
         out int precision,
         out int scale
     )
     {
-        precision = ArrowMappingTable.DefaultDecimalPrecision;
-        scale = ArrowMappingTable.DefaultDecimalScale;
-        if (!member.Annotations.HasDecimal)
-        {
-            return true;
-        }
-
-        string? problem;
-        if (storage.Kind != ClrTypeKind.Decimal)
-        {
-            problem = "[ArrowDecimal] applies only to decimal members";
-        }
-        else
-        {
-            precision = member.Annotations.DecimalPrecision ?? 0;
-            scale = member.Annotations.DecimalScale ?? -1;
-            problem =
-                precision is < 1 or > ArrowMappingTable.MaxDecimal128Precision
-                    ? $"precision {precision} is outside 1..{ArrowMappingTable.MaxDecimal128Precision}"
-                : scale < 0 || scale > precision
-                    ? $"scale {scale} is outside 0..{precision} (the precision)"
-                : scale > ArrowMappingTable.MaxClrDecimalScale
-                    ? $"scale {scale} exceeds {ArrowMappingTable.MaxClrDecimalScale}, the largest scale System.Decimal can represent"
-                : null;
-        }
-
-        if (problem is null)
-        {
-            return true;
-        }
-
-        diagnostics.Add(
-            DiagnosticInfo.Create(
-                DiagnosticDescriptors.InvalidDecimal,
-                site,
-                member.Name,
-                model.Name,
-                problem
-            )
-        );
-        return false;
+        MemberAnnotations annotations = member.Annotations;
+        precision = annotations.DecimalPrecision ?? ArrowMappingTable.DefaultDecimalPrecision;
+        scale = annotations.DecimalScale ?? ArrowMappingTable.DefaultDecimalScale;
+        return !annotations.HasDecimal ? null
+            : storage.Kind != ClrTypeKind.Decimal ? "[ArrowDecimal] applies only to decimal members"
+            : precision is < 1 or > ArrowMappingTable.MaxDecimal128Precision
+                ? $"precision {precision} is outside 1..{ArrowMappingTable.MaxDecimal128Precision}"
+            : scale < 0 || scale > precision
+                ? $"scale {scale} is outside 0..{precision} (the precision)"
+            : scale > ArrowMappingTable.MaxClrDecimalScale
+                ? $"scale {scale} exceeds {ArrowMappingTable.MaxClrDecimalScale}, the largest scale System.Decimal can represent"
+            : null;
     }
 }

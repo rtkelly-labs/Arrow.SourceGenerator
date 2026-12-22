@@ -8,40 +8,34 @@ namespace Arrow.SourceGenerator.Emit;
 /// </summary>
 internal static class SchemaEmitter
 {
-    public static void Emit(SourceWriter writer, EmissionContext context)
+    private const string Arrow = ArrowTypes.Arrow;
+
+    public static void Emit(SourceWriter writer, EmissionPlan plan)
     {
-        writer.Line("/// <summary>");
-        writer.Line(
-            $"/// The Apache Arrow schema of {context.ModelCref}: one field per mapped member,"
-        );
-        writer.Line(
-            "/// in field order. Built once and shared; Apache.Arrow schemas are immutable."
-        );
-        writer.Line("/// </summary>");
-        writer.Line($"public static {ArrowTypes.Arrow}.Schema Schema {{ get; }} = CreateSchema();");
-        writer.Line();
+        writer.Lines(
+            $$"""
+            /// <summary>
+            /// The Apache Arrow schema of {{plan.ModelCref}}: one field per mapped member,
+            /// in field order. Built once and shared; Apache.Arrow schemas are immutable.
+            /// </summary>
+            public static {{Arrow}}.Schema Schema { get; } = CreateSchema();
 
-        using (writer.Block($"private static {ArrowTypes.Arrow}.Schema CreateSchema()"))
+            """
+        );
+        using (writer.Block($"private static {Arrow}.Schema CreateSchema()"))
         {
-            if (context.Plan.Fields.Count == 0)
+            using (writer.Block($"var fields = new {Arrow}.Field[]", "};"))
             {
-                writer.Line(
-                    $"return new {ArrowTypes.Arrow}.Schema(global::System.Array.Empty<{ArrowTypes.Arrow}.Field>(), null);"
-                );
-                return;
-            }
-
-            using (writer.Block($"var fields = new {ArrowTypes.Arrow}.Field[]", "};"))
-            {
-                foreach (FieldPlan field in context.Plan.Fields)
+                foreach (FieldPlan field in plan.Fields)
                 {
+                    string nullable = field.IsNullable ? "true" : "false";
                     writer.Line(
-                        $"new {ArrowTypes.Arrow}.Field({field.FieldNameLiteral}, {ArrowTypes.TypeExpression(field.Leaf)}, nullable: {(field.IsNullable ? "true" : "false")}),"
+                        $"new {Arrow}.Field({field.FieldNameLiteral}, {ArrowTypes.TypeExpression(field.Leaf)}, nullable: {nullable}),"
                     );
                 }
             }
 
-            writer.Line($"return new {ArrowTypes.Arrow}.Schema(fields, null);");
+            writer.Line($"return new {Arrow}.Schema(fields, null);");
         }
     }
 }

@@ -75,10 +75,7 @@ internal static class GeneratedApiSurface
             .ParseText(emittedSource)
             .GetCompilationUnitRoot();
         var walker = new Walker();
-        foreach (MemberDeclarationSyntax member in root.Members)
-        {
-            walker.VisitContainerMember(member, container: null);
-        }
+        walker.Visit(root.Members, container: "");
 
         var lines = walker.Lines.Distinct(StringComparer.Ordinal).ToList();
         lines.Sort(StringComparer.Ordinal);
@@ -93,186 +90,82 @@ internal static class GeneratedApiSurface
         public HashSet<string> TypeNames { get; } = new(StringComparer.Ordinal);
         public int Parameters { get; private set; }
 
-        public void VisitContainerMember(MemberDeclarationSyntax member, string? container)
+        /// <param name="members">The members of a file, namespace or type.</param>
+        /// <param name="container">Their qualified container with a trailing dot, or empty.</param>
+        public void Visit(SyntaxList<MemberDeclarationSyntax> members, string container)
         {
-            switch (member)
+            foreach (MemberDeclarationSyntax member in members)
             {
-                case BaseNamespaceDeclarationSyntax ns:
-                    string name = container is null
-                        ? ns.Name.ToString()
-                        : container + "." + ns.Name;
-                    foreach (MemberDeclarationSyntax child in ns.Members)
-                    {
-                        VisitContainerMember(child, name);
-                    }
-
-                    break;
-
-                case TypeDeclarationSyntax reopened when IsReopenedContainer(reopened):
-                    VisitMembers(reopened, Qualify(container, reopened.Identifier.Text));
-                    break;
-
-                case BaseTypeDeclarationSyntax type when IsVisible(type.Modifiers, owner: null):
-                    VisitType(type, container);
-                    break;
-
-                case DelegateDeclarationSyntax del when IsVisible(del.Modifiers, owner: null):
-                    string delegateName = Qualify(container, del.Identifier.Text);
-                    TypeNames.Add(delegateName);
-                    Lines.Add(delegateName);
-                    Parameters += del.ParameterList.Parameters.Count;
-                    break;
-            }
-        }
-
-        private void VisitType(BaseTypeDeclarationSyntax type, string? container)
-        {
-            string typeName = Qualify(container, type.Identifier.Text + TypeParameters(type));
-            TypeNames.Add(typeName);
-            Lines.Add(Modifiers(type.Modifiers) + typeName);
-
-            if (type is EnumDeclarationSyntax enumDeclaration)
-            {
-                foreach (EnumMemberDeclarationSyntax enumMember in enumDeclaration.Members)
+                if (member is BaseNamespaceDeclarationSyntax ns)
                 {
-                    string value = enumMember.EqualsValue is null
-                        ? ""
-                        : " = " + enumMember.EqualsValue.Value;
-                    Lines.Add($"{typeName}.{enumMember.Identifier.Text}{value} -> {typeName}");
+                    Visit(ns.Members, $"{container}{ns.Name}.");
                 }
-
-                return;
-            }
-
-            if (type is TypeDeclarationSyntax { ParameterList: { } primary } withPrimary)
-            {
-                Lines.Add(
-                    $"{typeName}.{withPrimary.Identifier.Text}({Parameters_(primary)}) -> void"
-                );
-            }
-
-            if (type is not TypeDeclarationSyntax declaration)
-            {
-                return;
-            }
-
-            VisitMembers(declaration, typeName);
-        }
-
-        private void VisitMembers(TypeDeclarationSyntax declaration, string typeName)
-        {
-            foreach (MemberDeclarationSyntax member in declaration.Members)
-            {
-                VisitMember(member, typeName, declaration);
+                else if (member is TypeDeclarationSyntax type && IsReopenedContainer(type))
+                {
+                    Visit(type.Members, $"{container}{type.Identifier.Text}.");
+                }
+                else if (IsVisible(member.Modifiers))
+                {
+                    VisitVisible(member, Modifiers(member.Modifiers), container);
+                }
             }
         }
 
-        private void VisitMember(
+        private void VisitVisible(
             MemberDeclarationSyntax member,
-            string typeName,
-            TypeDeclarationSyntax owner
+            string modifiers,
+            string container
         )
         {
             switch (member)
             {
-                case TypeDeclarationSyntax reopened when IsReopenedContainer(reopened):
-                    VisitMembers(reopened, typeName + "." + reopened.Identifier.Text);
+                // Interface members and positional parameters are public without saying so.
+                case TypeDeclarationSyntax { ParameterList: null } type
+                    when type is not InterfaceDeclarationSyntax:
+                    string typeName = container + type.Identifier.Text + type.TypeParameterList;
+                    TypeNames.Add(typeName);
+                    Lines.Add(modifiers + typeName);
+                    Visit(type.Members, typeName + ".");
                     break;
 
-                case BaseTypeDeclarationSyntax nested when IsVisible(nested.Modifiers, owner):
-                    VisitType(nested, typeName);
-                    break;
-
-                case MethodDeclarationSyntax method when IsVisible(method.Modifiers, owner):
+                case MethodDeclarationSyntax method:
                     Lines.Add(
-                        $"{Modifiers(method.Modifiers)}{typeName}.{method.Identifier.Text}{method.TypeParameterList}({Parameters_(method.ParameterList)}) -> {Type(method.ReturnType)}"
+                        $"{modifiers}{container}{method.Identifier.Text}{method.TypeParameterList}({Parameters_(method.ParameterList)}) -> {Type(method.ReturnType)}"
                     );
                     break;
 
-                case ConstructorDeclarationSyntax ctor
-                    when IsVisible(ctor.Modifiers, owner)
-                        && !ctor.Modifiers.Any(SyntaxKind.StaticKeyword):
+                case ConstructorDeclarationSyntax ctor:
                     Lines.Add(
-                        $"{typeName}.{ctor.Identifier.Text}({Parameters_(ctor.ParameterList)}) -> void"
+                        $"{container}{ctor.Identifier.Text}({Parameters_(ctor.ParameterList)}) -> void"
                     );
                     break;
 
-                case PropertyDeclarationSyntax property when IsVisible(property.Modifiers, owner):
-                    VisitAccessors(
-                        property.Modifiers,
-                        $"{typeName}.{property.Identifier.Text}",
-                        property.Type,
-                        property.AccessorList,
-                        property.ExpressionBody is not null
-                    );
-                    break;
-
-                case IndexerDeclarationSyntax indexer when IsVisible(indexer.Modifiers, owner):
-                    Parameters += indexer.ParameterList.Parameters.Count;
-                    VisitAccessors(
-                        indexer.Modifiers,
-                        $"{typeName}.this[{string.Join(", ", indexer.ParameterList.Parameters.Select(Parameter))}]",
-                        indexer.Type,
-                        indexer.AccessorList,
-                        indexer.ExpressionBody is not null
-                    );
-                    break;
-
-                case FieldDeclarationSyntax field when IsVisible(field.Modifiers, owner):
-                    foreach (VariableDeclaratorSyntax variable in field.Declaration.Variables)
+                case PropertyDeclarationSyntax property:
+                    string name = modifiers + container + property.Identifier.Text;
+                    if (property.AccessorList is null)
                     {
-                        string value =
-                            field.Modifiers.Any(SyntaxKind.ConstKeyword)
-                            && variable.Initializer is not null
-                                ? " = " + variable.Initializer.Value
-                                : "";
-                        Lines.Add(
-                            $"{Modifiers(field.Modifiers)}{typeName}.{variable.Identifier.Text}{value} -> {Type(field.Declaration.Type)}"
-                        );
+                        Lines.Add($"{name}.get -> {Type(property.Type)}");
+                        break;
+                    }
+
+                    foreach (AccessorDeclarationSyntax accessor in property.AccessorList.Accessors)
+                    {
+                        if (!IsHidden(accessor.Modifiers))
+                        {
+                            string keyword = accessor.Keyword.Text;
+                            string result = keyword == "get" ? Type(property.Type) : "void";
+                            Lines.Add($"{name}.{keyword} -> {result}");
+                        }
                     }
 
                     break;
 
-                case OperatorDeclarationSyntax op when IsVisible(op.Modifiers, owner):
-                    Lines.Add(
-                        $"{Modifiers(op.Modifiers)}{typeName}.operator {op.OperatorToken.Text}({Parameters_(op.ParameterList)}) -> {Type(op.ReturnType)}"
+                default:
+                    // The generator emits none of the other kinds. One that appears must fail here
+                    // rather than go unrecorded.
+                    throw new NotSupportedException(
+                        $"No baseline form for {member.Kind()}: {member}"
                     );
-                    break;
-
-                case ConversionOperatorDeclarationSyntax conversion
-                    when IsVisible(conversion.Modifiers, owner):
-                    Lines.Add(
-                        $"{Modifiers(conversion.Modifiers)}{typeName}.{conversion.ImplicitOrExplicitKeyword.Text} operator {Type(conversion.Type)}({Parameters_(conversion.ParameterList)}) -> {Type(conversion.Type)}"
-                    );
-                    break;
-            }
-        }
-
-        private void VisitAccessors(
-            SyntaxTokenList modifiers,
-            string memberName,
-            TypeSyntax type,
-            AccessorListSyntax? accessors,
-            bool expressionBodied
-        )
-        {
-            string prefix = Modifiers(modifiers);
-            if (expressionBodied || accessors is null)
-            {
-                Lines.Add($"{prefix}{memberName}.get -> {Type(type)}");
-                return;
-            }
-
-            foreach (AccessorDeclarationSyntax accessor in accessors.Accessors)
-            {
-                if (IsHidden(accessor.Modifiers))
-                {
-                    continue;
-                }
-
-                string keyword = accessor.Keyword.Text;
-                string result = keyword == "get" ? Type(type) : "void";
-                Lines.Add($"{prefix}{memberName}.{keyword} -> {result}");
             }
         }
 
@@ -282,21 +175,6 @@ internal static class GeneratedApiSurface
             return string.Join(", ", parameters.Parameters.Select(Parameter));
         }
     }
-
-    /// <summary>
-    /// A <c>partial</c> declaration with no accessibility modifier re-opens a type declared
-    /// elsewhere (the generator nests a companion inside the target's containing types). Its
-    /// accessibility is not knowable from this file, so it is transparent: it contributes no line
-    /// of its own and its members are judged on their own modifiers.
-    /// </summary>
-    private static bool IsReopenedContainer(TypeDeclarationSyntax type) =>
-        type.Modifiers.Any(SyntaxKind.PartialKeyword)
-        && !type.Modifiers.Any(m =>
-            m.IsKind(SyntaxKind.PublicKeyword)
-            || m.IsKind(SyntaxKind.InternalKeyword)
-            || m.IsKind(SyntaxKind.ProtectedKeyword)
-            || m.IsKind(SyntaxKind.PrivateKeyword)
-        );
 
     private static string Parameter(ParameterSyntax parameter)
     {
@@ -323,12 +201,6 @@ internal static class GeneratedApiSurface
     private static string Type(TypeSyntax type) =>
         type.WithoutTrivia().ToString().Replace("global::", "", StringComparison.Ordinal);
 
-    private static string TypeParameters(BaseTypeDeclarationSyntax type) =>
-        type is TypeDeclarationSyntax { TypeParameterList: { } list } ? list.ToString() : "";
-
-    private static string Qualify(string? container, string name) =>
-        container is null ? name : container + "." + name;
-
     private static string Modifiers(SyntaxTokenList modifiers)
     {
         var builder = new StringBuilder();
@@ -344,22 +216,21 @@ internal static class GeneratedApiSurface
     }
 
     /// <summary>
-    /// Whether a declaration is reachable from outside its assembly. Members of an interface are
-    /// implicitly public; everything else needs <c>public</c> or <c>protected</c> (a top-level type
-    /// with no modifier is internal).
+    /// Whether a declaration is reachable from outside its assembly: it needs <c>public</c> or
+    /// <c>protected</c> (a type with no modifier is internal, a member private).
     /// </summary>
-    private static bool IsVisible(SyntaxTokenList modifiers, SyntaxNode? owner)
-    {
-        if (owner is InterfaceDeclarationSyntax && !IsHidden(modifiers))
-        {
-            return true;
-        }
+    private static bool IsVisible(SyntaxTokenList modifiers) =>
+        modifiers.Any(SyntaxKind.PublicKeyword)
+        || (
+            modifiers.Any(SyntaxKind.ProtectedKeyword) && !modifiers.Any(SyntaxKind.PrivateKeyword)
+        );
 
-        bool isPublic = modifiers.Any(SyntaxKind.PublicKeyword);
-        bool isProtected = modifiers.Any(SyntaxKind.ProtectedKeyword);
-        bool isPrivate = modifiers.Any(SyntaxKind.PrivateKeyword);
-        return isPublic || (isProtected && !isPrivate);
-    }
+    /// <summary>
+    /// A <c>partial</c> declaration with no accessibility: a containing type the generator
+    /// re-opened. The user's own part declares it, so only its members are generated API.
+    /// </summary>
+    private static bool IsReopenedContainer(TypeDeclarationSyntax type) =>
+        type.Modifiers is [{ RawKind: (int)SyntaxKind.PartialKeyword }];
 
     private static bool IsHidden(SyntaxTokenList modifiers) =>
         modifiers.Any(SyntaxKind.PrivateKeyword)

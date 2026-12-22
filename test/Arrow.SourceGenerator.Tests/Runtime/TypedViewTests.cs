@@ -48,32 +48,12 @@ public sealed class TypedViewTests
         view.Customer.GetString(0).ShouldBe("x");
     }
 
-    [Fact]
-    public void ViewValidatesExactlyLikeTheReader()
-    {
-        using var wrong = new RecordBatch(
-            new Schema.Builder()
-                .Field(f => f.Name("Id").DataType(Apache.Arrow.Types.Int32Type.Default))
-                .Build(),
-            [new Int32Array.Builder().Append(1).Build()],
-            1
-        );
-
-        string viewError = Should.Throw<InvalidDataException>(() => OrderArrow.View(wrong)).Message;
-        string readError = Should
-            .Throw<InvalidDataException>(() => OrderArrow.FromRecordBatch(wrong))
-            .Message;
-        viewError.ShouldBe(readError);
-        Should.Throw<ArgumentNullException>(() => OrderArrow.View(null!));
-    }
-
     /// <summary>
-    /// Regression: generated code lives in the consumer's assembly, so its internal constructor is
-    /// callable there. It used to take the arrays as arguments, letting any code build a view over
-    /// unchecked arrays; the only constructor now validates the batch itself.
+    /// The constructor is included: generated code lives in the consumer's assembly, so its internal
+    /// constructor is callable there, and it must not build a view over unchecked arrays.
     /// </summary>
     [Fact]
-    public void TheViewConstructorValidatesToo()
+    public void ViewAndItsConstructorValidateExactlyLikeTheReader()
     {
         using var wrong = new RecordBatch(
             new Schema.Builder()
@@ -83,15 +63,15 @@ public sealed class TypedViewTests
             1
         );
 
+        string expected = Should
+            .Throw<InvalidDataException>(() => OrderArrow.FromRecordBatch(wrong))
+            .Message;
+        Should.Throw<InvalidDataException>(() => OrderArrow.View(wrong)).Message.ShouldBe(expected);
         Should
             .Throw<InvalidDataException>(() => new OrderArrowView(wrong))
-            .Message.ShouldBe(
-                Should.Throw<InvalidDataException>(() => OrderArrow.View(wrong)).Message
-            );
+            .Message.ShouldBe(expected);
+        Should.Throw<ArgumentNullException>(() => OrderArrow.View(null!));
         Should.Throw<ArgumentNullException>(() => new OrderArrowView(null!));
-
-        using RecordBatch batch = OrderArrow.ToRecordBatch([new Order(1, "a", 2.5m)]);
-        new OrderArrowView(batch).Id.GetValue(0).ShouldBe(1);
     }
 
     [Fact]
