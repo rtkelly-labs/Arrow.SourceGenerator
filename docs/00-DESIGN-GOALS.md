@@ -1,9 +1,7 @@
-# Arrow.SourceGenerator — Foundations Plan
+# Arrow.SourceGenerator — design goals
 
-> **Status:** Foundational design proposal  
-> **Purpose:** Establish the architecture, repository shape, product boundary, quality gates, and first implementation sequence for a new `Arrow.SourceGenerator`, using the strongest lessons from `Parquet.SourceGenerator` while deliberately avoiding its accumulated design debt.
->
-> **Relationship to Parquet.SourceGenerator:** separate repository, separate product, separate implementation. Reuse ideas, evidence, tests, failure modes, and API-shape lessons. Do not begin with a shared core library.
+The architecture and product boundary the generator is built to. Code comments cite these sections by number.
+Arrow.SourceGenerator is a separate product from Parquet.SourceGenerator: it reuses lessons, not code.
 
 ## 1. Product thesis
 
@@ -69,29 +67,7 @@ The repositories should converge through **documented concepts**, not forced sha
 
 ## 3. What should be learned directly from Parquet.SourceGenerator
 
-### Preserve successful patterns
-
-1. **Roslyn incremental source generation** — compile-time discovery, no runtime reflection, ordinary generated C# calling the backend's public API.
-2. **Golden generated-source tests** — generated code is itself a product artifact, and semantic compilation matters as much as string comparison.
-3. **Signature-only generated API baselines** — generated public API must be reviewable separately from implementation diffs.
-4. **Native AOT consumer tests** — publish and execute a native binary; do not infer AOT support from ordinary unit tests.
-5. **Conditional integration** — the Parquet Arrow bridge showed optional capabilities can be strongly typed without forcing dependencies on unrelated users.
-6. **Strict schema validation** — reject mismatched physical/logical types, aggregate useful field-level errors, and do not silently coerce external data.
-7. **Columnar-first paths** — Parquet PR #212 demonstrated the value of separating generic columnar handoff from format-specific adapters.
-8. **Independent interoperability validation** — Arrow data should be round-tripped through Apache.Arrow IPC and, where useful, PyArrow.
-
-### Avoid repeating accumulated problems
-
-1. **Public API growth by accretion.** Parquet reached dozens of generated public members per model. Arrow should begin with an explicit API budget.
-2. **Cross-products encoded as method/type families.** Source × execution × result shape should not multiply public types.
-3. **Generator internals made public for tests.** Parser/model/emitter types should be `internal` from day one; use `InternalsVisibleTo`.
-4. **Large procedural emitter hubs.** Do not let a single `CodeEmitter` become the architecture.
-5. **Plans recomputed repeatedly.** Compute one immutable emission plan and thread it through an emission context.
-6. **Bool/string primitive obsession.** Model backend/capability/ownership concepts explicitly rather than threading booleans and raw generated-variable names.
-7. **Roslyn objects retained in incremental state.** Do not cache `GeneratorSyntaxContext`, `Compilation`, symbols, or `Location`; convert to small value-equatable models early.
-8. **Syntax-node identity used where symbol identity is required.** Duplicate partial declarations must not generate duplicate outputs.
-9. **Unsafe ownership tricks before lifetime contracts were settled.** Arrow buffers are ownership-sensitive; borrowed memory must have mechanically safe lifetime rules.
-10. **Performance helpers becoming accidental public API.** SIMD/conversion helpers remain internal unless consumers genuinely need them.
+Moved to [Lessons from Parquet.SourceGenerator](design-lessons-from-parquet.md#3-what-should-be-learned-directly-from-parquetsourcegenerator).
 
 ## 4. Founding architectural rule
 
@@ -487,168 +463,35 @@ The view should wrap the `RecordBatch`; it should not copy it.
 
 ## 18. Ownership must be a documented design axis
 
-Before emitting any buffer trick, answer:
-
-```text
-Who owns this memory?
-How long is it valid?
-Can it be mutated?
-Can another component obtain a writable alias?
-When is it disposed?
-```
-
-The Parquet Arrow bridge exposed an important failure mode: a `MemoryManager<T>` over Arrow-owned read-only memory can accidentally produce a writable alias.
-
-Founding invariant:
-
-> **Read-only source memory must never be laundered into writable memory.**
-
-A dedicated `docs/03-OWNERSHIP.md` should exist before zero-copy optimisations land.
+Moved to [Ownership and adapters](design-ownership-and-adapters.md#18-ownership-must-be-a-documented-design-axis).
 
 ## 19. Zero-copy classification
 
-Use precise terminology.
-
-### True zero-copy
-Final Arrow arrays directly own or safely reference compatible source buffers with compatible lifetime.
-
-### View-only zero-copy
-Generated code exposes a read-only typed view over an existing Arrow buffer without payload copy.
-
-### Structural copy
-Offsets/validity/array object are created while payload is reused.
-
-### Conversion copy
-Values are transformed into new Arrow-owned buffers.
-
-Tests and benchmarks should report which category each mapping uses.
+Moved to [Ownership and adapters](design-ownership-and-adapters.md#19-zero-copy-classification).
 
 ## 20. Adapter system is a founding feature
 
-The type-adapter extension model should be planned early, even if implemented after the first built-ins.
-
-```text
-CLR member type
-     ↓
-built-in mapping?
-     ├─ yes
-     └─ no
-         ↓
-registered Arrow adapter?
-         ↓
-surrogate type
-         ↓
-ordinary Arrow planning
-```
-
-Use the independently designed `TDomain ↔ TSurrogate` model with statically resolved `ToStorage` / `FromStorage` extension methods.
-
-The Arrow generator should own its adapter discovery, precedence, ambiguity diagnostics, nullability, surrogate recursion, and AOT-safe direct calls. It should not depend on the Parquet adapter implementation.
+Moved to [Ownership and adapters](design-ownership-and-adapters.md#20-adapter-system-is-a-founding-feature).
 
 ## 21. NodaTime as the first adapter stress test
 
-NodaTime should be the first serious external adapter package:
-
-```text
-Arrow.SourceGenerator.NodaTime
-```
-
-It forces correct handling of:
-
-- temporal semantics;
-- precision/range;
-- local vs global time;
-- structural surrogates;
-- native representation vs lossless representation.
-
-Default NodaTime adapters should be lossless. Narrower native Arrow temporal mappings can be explicit interoperability adapters.
+Moved to [Ownership and adapters](design-ownership-and-adapters.md#21-nodatime-as-the-first-adapter-stress-test).
 
 ## 22. Emitter architecture
 
-Do not create one giant emitter.
-
-Recommended shape:
-
-```text
-ArrowEmitter
-  ├── SchemaEmitter
-  ├── ToRecordBatchEmitter
-  ├── FromRecordBatchEmitter
-  ├── TypedViewEmitter
-  ├── AdapterCallEmitter
-  └── HelperEmitter
-```
-
-Each consumes an `EmissionContext` containing approximately:
-
-```text
-TargetModel
-EmissionPlan
-GeneratorConfiguration
-stable naming helpers
-```
-
-The `EmissionPlan` is built once. Emitter components must not independently reconstruct mappings.
+Moved to [Emission](design-emission.md#22-emitter-architecture).
 
 ## 23. EmissionPlan
 
-`EmissionPlan` should be immutable and value-oriented.
-
-It should contain all resolved decisions necessary to emit:
-
-```text
-field order
-Arrow field/type plan
-array kind
-null strategy
-conversion strategy
-adapter calls
-nested child plans
-generated safe identifiers
-schema metadata
-```
-
-A key invariant:
-
-> schema emission, write emission, read emission, and typed-view emission consume the same plan.
-
-That prevents drift.
+Moved to [Emission](design-emission.md#23-emissionplan).
 
 ## 24. Generated identifier/literal safety
 
-The Parquet project found multiple escaping/source-injection defects because raw user strings reached generated source.
-
-Arrow.SourceGenerator should centralise safe forms for:
-
-```text
-C# identifier
-C# string literal
-XML-doc text
-comment-safe text
-hint-name identity
-```
-
-No emitter should interpolate raw model/member metadata directly.
-
-Tests should include quotes, backslashes, newlines, XML characters, C# keywords, Unicode, and nested names.
+Moved to [Emission](design-emission.md#24-generated-identifierliteral-safety).
 
 ## 25. Diagnostics-first unsupported behaviour
 
-Unsupported types should not silently cause missing generated API.
-
-Example diagnostic families:
-
-```text
-ARROW001 Unsupported member type
-ARROW002 Invalid decimal precision/scale
-ARROW003 Unsupported adapter surrogate
-ARROW004 Nested cycle detected
-ARROW005 Ambiguous adapter
-ARROW006 Nullability/schema mismatch
-ARROW007 Unsupported configured capability
-```
-
-A consumer should understand at compile time why generation cannot proceed.
+Moved to [Emission](design-emission.md#25-diagnostics-first-unsupported-behaviour).
 
 ## 26. Configuration model
 
@@ -693,88 +536,23 @@ A normal unit test is not an AOT test.
 
 ## 28. Interoperability testing
 
-### C# self-validation
-Inspect generated batches using Apache.Arrow typed arrays.
-
-### IPC round trip
-Write/read through Apache.Arrow IPC. This catches invalid offsets, validity bitmaps, schema mismatches, and malformed nested structures.
-
-### External validation
-Add PyArrow fixtures for a representative subset, especially temporal semantics, decimals, nested shapes, metadata, and later extension types.
-
-Do not require every unit test to invoke Python.
+Moved to [Testing](design-testing.md#28-interoperability-testing).
 
 ## 29. Golden test strategy
 
-Each representative model should produce:
-
-```text
-<Model>.Arrow.g.cs
-<Model>.Arrow.api.txt
-<Model>.Arrow.api.shape.txt
-```
-
-- golden source → implementation regression;
-- API baseline → public-contract regression;
-- API shape → public-surface budget.
-
-Every golden `.g.cs` should also be semantically compiled. A missing baseline should fail rather than self-heal in release CI.
+Moved to [Testing](design-testing.md#29-golden-test-strategy).
 
 ## 30. Representative golden models
 
-### `ScalarEvent`
-All scalar built-ins, nullable forms, decimal, temporal values, enum, string/binary.
-
-### `KeywordAndEscaping`
-C# keywords, renamed fields, quotes/newlines/XML chars, nested names.
-
-### `NestedOrder`
-Later: struct, list, map.
-
-### `AdapterEvent`
-Custom adapter, nullable adapted value, structural surrogate, explicit override.
-
-### `NodaTimeEvent`
-Integration/sample coverage for the NodaTime package.
-
-Keep the corpus small enough that API diffs remain readable.
+Moved to [Testing](design-testing.md#30-representative-golden-models).
 
 ## 31. Performance philosophy
 
-Use benchmarks to answer design questions, not to justify cleverness.
-
-Compare:
-
-```text
-hand-written Apache.Arrow
-generated Arrow
-reflection/general mapper where available
-```
-
-for both directions:
-
-```text
-POCO → RecordBatch
-RecordBatch → POCO
-```
-
-Track throughput, allocations, peak temporary memory, batch-size sensitivity, wide-schema sensitivity, null density, and string size.
-
-Parquet PR #326 provides an important warning: consolidating all converted columns into one intermediate batch increased peak temporary memory from roughly the largest temporary column to the sum of all temporary columns. Arrow planning must therefore optimise **lifetime and peak memory**, not only allocation count.
+Moved to [Performance](design-performance.md#31-performance-philosophy).
 
 ## 32. Optimisations that should wait
 
-Do not begin with:
-
-- custom SIMD libraries;
-- unsafe pointer arithmetic;
-- writable memory managers over external buffers;
-- borrowed pool-backed public APIs;
-- vectorised special cases without baseline measurement.
-
-First implement the correct ordinary version. Benchmark it. Then optimise one measured bottleneck at a time.
-
-Optimisation helpers remain internal.
+Moved to [Performance](design-performance.md#32-optimisations-that-should-wait).
 
 ## 33. Security/correctness stance
 
@@ -871,154 +649,19 @@ This keeps ownership and batching semantics tractable.
 
 ## 37. Relationship to Parquet.SourceGenerator
 
-The two products should interoperate through Apache.Arrow, not generator internals.
-
-```text
-domain model
-     ↓
-Arrow.SourceGenerator
-     ↓
-RecordBatch
-     ↓
-Parquet.SourceGenerator Arrow bridge
-     ↓
-Parquet
-```
-
-Parquet can keep its Arrow bridge because `RecordBatch → Parquet` is a Parquet interoperability feature.
-
-Arrow.SourceGenerator owns `domain model ↔ RecordBatch`.
-
-Neither generator should reference the other's generator assembly.
+Moved to [Lessons from Parquet.SourceGenerator](design-lessons-from-parquet.md#37-relationship-to-parquetsourcegenerator).
 
 ## 38. What not to copy from Parquet
 
-Do not transplant implementation code merely because it exists.
-
-Do not wholesale copy:
-
-- `TargetClassModel`;
-- `PropertyModel`;
-- `CodeEmitter`;
-- buffer-pool components;
-- feature-profile machinery;
-- public helper APIs;
-- decompression/security infrastructure;
-- legacy backend abstractions;
-- Parquet-oriented Arrow conversion expressions.
-
-Copy instead:
-
-- tests as ideas;
-- bug repros;
-- architectural lessons;
-- validation rules;
-- benchmark methodology;
-- API governance techniques.
-
-The new project should be smaller because those lessons are already learned.
+Moved to [Lessons from Parquet.SourceGenerator](design-lessons-from-parquet.md#38-what-not-to-copy-from-parquet).
 
 ## 39. Initial milestone sequence
 
-### Foundation 0 — repository and gates
-
-Create solution/projects, formatting/analyzers, unit tests, package-consumption tests, Native AOT app, benchmarks, golden infrastructure, generated API baselines, and CI.
-
-No functional breadth yet.
-
-### Foundation 1 — discovery/model
-
-Implement:
-
-- `[ArrowSerializable]`;
-- symbol-keyed target discovery;
-- immutable value-equatable model;
-- safe generated naming;
-- diagnostics pipeline;
-- incremental tracking tests.
-
-Emit a trivial marker source first.
-
-### Foundation 2 — Arrow planning + Schema
-
-Implement P0 scalar mapping and generated `Schema`.
-
-Acceptance:
-
-- schema matches model;
-- nullability correct;
-- decimal/time parameters correct;
-- golden/API/AOT tests green.
-
-### Foundation 3 — POCO → RecordBatch
-
-Implement scalar batch construction.
-
-Acceptance:
-
-- no reflection;
-- IPC round trip;
-- Native AOT;
-- baseline benchmark vs hand-written Arrow;
-- bounded peak allocation.
-
-### Foundation 4 — RecordBatch → POCO
-
-Implement strict validation and materialisation.
-
-Acceptance:
-
-- malformed/mismatched batches fail clearly;
-- nullability enforced;
-- round trip across all P0 scalar kinds;
-- IPC-originating batches work.
-
-### Foundation 5 — typed view
-
-Add a validated strongly typed `RecordBatch` view only if it materially improves ergonomics.
-
-### Foundation 6 — adapter mechanism
-
-Implement exact-type static adapters and a trivial external package/sample.
-
-### Foundation 7 — NodaTime
-
-Implement `Arrow.SourceGenerator.NodaTime` according to the separate NodaTime design.
-
-### Foundation 8 — compound Arrow types
-
-Add struct/list/map support after the core model/planner/emitter design has survived real use.
+The build order (Foundations 0–8) and the scope of 0.1 are kept in the maintainer's working notes. The README's status line says which foundations are in place.
 
 ## 40. 0.1 definition
 
-`Arrow.SourceGenerator 0.1` should be a confidence milestone, not “the complete Arrow type system”.
-
-A strong 0.1 could include:
-
-- flat models;
-- scalar/nullability support;
-- generated `Schema`;
-- POCO → RecordBatch;
-- RecordBatch → POCO;
-- strict validation;
-- Native AOT;
-- IPC round-trip tests;
-- selected PyArrow validation;
-- API-size gate;
-- adapter mechanism;
-- initial NodaTime adapter package, or at minimum a proven adapter sample.
-
-It does **not** need:
-
-- Flight wrappers;
-- IPC convenience APIs;
-- nested collections/maps if not yet trustworthy;
-- dictionary arrays;
-- union arrays;
-- every Apache.Arrow type;
-- query/LINQ;
-- generic adapters;
-- shared Parquet/Arrow implementation code.
+See section 39.
 
 ## 41. Architectural invariants for CONTRIBUTING.md
 
@@ -1037,21 +680,5 @@ It does **not** need:
 
 ## 42. The core lesson from Parquet.SourceGenerator
 
-The most valuable inheritance from Parquet.SourceGenerator is not code. It is evidence.
+Moved to [Lessons from Parquet.SourceGenerator](design-lessons-from-parquet.md#42-the-core-lesson-from-parquetsourcegenerator).
 
-The Parquet project has already shown that:
-
-- source-generated columnar mapping is practical;
-- Apache.Arrow can work through generated strongly typed code;
-- Native AOT is achievable;
-- strict schema validation is valuable;
-- generated code can avoid reflection entirely;
-- columnar interoperability is useful even when it is not faster than row materialisation;
-- public API growth becomes expensive very quickly;
-- ownership shortcuts are more dangerous than ordinary copies;
-- incremental-generator architecture matters as much as runtime performance;
-- good testing infrastructure is easier to build before features multiply.
-
-`Arrow.SourceGenerator` should therefore start smaller, stricter, and more intentionally layered than Parquet.SourceGenerator did.
-
-Its foundational advantage is that the expensive lessons have already been paid for.
