@@ -146,13 +146,11 @@ internal static class AdapterAnalyzer
                 // not participate. One in this compilation is reported.
                 if (tier == 0)
                 {
-                    diagnostics.Add(
-                        DiagnosticInfo.Create(
-                            DiagnosticDescriptors.InvalidAdapter,
-                            location,
-                            adapter.Name,
-                            problem!
-                        )
+                    diagnostics.Report(
+                        DiagnosticDescriptors.InvalidAdapter,
+                        location,
+                        adapter.Name,
+                        problem!
                     );
                 }
 
@@ -161,13 +159,11 @@ internal static class AdapterAnalyzer
 
             if (tier == 0 && Planning.ArrowMappingTable.HasBuiltIn(model.Domain))
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        DiagnosticDescriptors.InvalidAdapter,
-                        location,
-                        adapter.Name,
-                        $"it is registered for '{model.DomainType.Replace("global::", "")}', which has a built-in Arrow mapping; registrations apply only to types without one, so use [ArrowAdapter] on a member to override a built-in"
-                    )
+                diagnostics.Report(
+                    DiagnosticDescriptors.InvalidAdapter,
+                    location,
+                    adapter.Name,
+                    $"it is registered for '{model.Domain.FullyQualifiedName.Replace("global::", "")}', which has a built-in Arrow mapping; registrations apply only to types without one, so use [ArrowAdapter] on a member to override a built-in"
                 );
                 continue;
             }

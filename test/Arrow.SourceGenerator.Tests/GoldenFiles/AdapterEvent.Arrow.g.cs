@@ -41,7 +41,25 @@ namespace Golden.Adapters
         public static global::Apache.Arrow.RecordBatch ToRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.Adapters.AdapterEvent> rows)
         {
             if (rows is null) throw new global::System.ArgumentNullException(nameof(rows));
-            return BuildRecordBatch(rows, rows.Count);
+            int count = rows.Count;
+            var columns = new global::Apache.Arrow.IArrowArray[5];
+            try
+            {
+                columns[0] = BuildColumn_Sku(rows, count);
+                columns[1] = BuildColumn_Replaces(rows, count);
+                columns[2] = BuildColumn_Label(rows, count);
+                columns[3] = BuildColumn_Alias(rows, count);
+                columns[4] = BuildColumn_At(rows, count);
+                return new global::Apache.Arrow.RecordBatch(Schema, columns, count);
+            }
+            catch
+            {
+                foreach (var column in columns)
+                {
+                    column?.Dispose();
+                }
+                throw;
+            }
         }
 
         /// <summary>
@@ -68,38 +86,16 @@ namespace Golden.Adapters
                 chunk.Add(row);
                 if (chunk.Count == batchSize)
                 {
-                    batch = BuildRecordBatch(chunk, chunk.Count);
+                    batch = ToRecordBatch(chunk);
                     chunk.Clear();
                     yield return batch;
                 }
             }
             if (chunk.Count > 0)
             {
-                batch = BuildRecordBatch(chunk, chunk.Count);
+                batch = ToRecordBatch(chunk);
                 chunk.Clear();
                 yield return batch;
-            }
-        }
-
-        private static global::Apache.Arrow.RecordBatch BuildRecordBatch(global::System.Collections.Generic.IReadOnlyCollection<global::Golden.Adapters.AdapterEvent> rows, int count)
-        {
-            var columns = new global::Apache.Arrow.IArrowArray[5];
-            try
-            {
-                columns[0] = BuildColumn_Sku(rows, count);
-                columns[1] = BuildColumn_Replaces(rows, count);
-                columns[2] = BuildColumn_Label(rows, count);
-                columns[3] = BuildColumn_Alias(rows, count);
-                columns[4] = BuildColumn_At(rows, count);
-                return new global::Apache.Arrow.RecordBatch(Schema, columns, count);
-            }
-            catch
-            {
-                foreach (var column in columns)
-                {
-                    column?.Dispose();
-                }
-                throw;
             }
         }
 
@@ -259,7 +255,22 @@ namespace Golden.Adapters
         public static global::Golden.Adapters.AdapterEvent[] FromRecordBatch(global::Apache.Arrow.RecordBatch batch)
         {
             if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
-            return ReadRecordBatch(batch);
+            int[] ordinals = ResolveColumns(batch);
+            var c0 = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[0]);
+            global::System.ReadOnlySpan<int> v0 = c0.Values;
+            var c1 = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[1]);
+            global::System.ReadOnlySpan<int> v1 = c1.Values;
+            var c2 = (global::Apache.Arrow.StringArray)batch.Column(ordinals[2]);
+            var c3 = (global::Apache.Arrow.StringArray)batch.Column(ordinals[3]);
+            var c4 = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[4]);
+            global::System.ReadOnlySpan<long> v4 = c4.Values;
+            int length = batch.Length;
+            var rows = new global::Golden.Adapters.AdapterEvent[length];
+            for (int i = 0; i < length; i++)
+            {
+                rows[i] = new global::Golden.Adapters.AdapterEvent() { Sku = global::Golden.Adapters.SkuAdapter.FromStorage(v0[i]), Replaces = c1.IsNull(i) ? null : (global::Golden.Adapters.Sku?)global::Golden.Adapters.SkuAdapter.FromStorage(v1[i]), Label = global::Golden.Adapters.TagAdapter.FromStorage(c2.GetString(i)!), Alias = c3.IsNull(i) ? null : global::Golden.Adapters.TagAdapter.FromStorage(c3.GetString(i)!), At = global::Golden.Adapters.UnixSeconds.FromStorage(v4[i]) };
+            }
+            return rows;
         }
 
         /// <summary>
@@ -278,31 +289,11 @@ namespace Golden.Adapters
             foreach (var batch in batches)
             {
                 if (batch is null) throw new global::System.ArgumentException("The batch sequence contains a null batch.", nameof(batches));
-                foreach (var row in ReadRecordBatch(batch))
+                foreach (var row in FromRecordBatch(batch))
                 {
                     yield return row;
                 }
             }
-        }
-
-        private static global::Golden.Adapters.AdapterEvent[] ReadRecordBatch(global::Apache.Arrow.RecordBatch batch)
-        {
-            int[] ordinals = ResolveColumns(batch);
-            var c0 = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[0]);
-            global::System.ReadOnlySpan<int> v0 = c0.Values;
-            var c1 = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[1]);
-            global::System.ReadOnlySpan<int> v1 = c1.Values;
-            var c2 = (global::Apache.Arrow.StringArray)batch.Column(ordinals[2]);
-            var c3 = (global::Apache.Arrow.StringArray)batch.Column(ordinals[3]);
-            var c4 = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[4]);
-            global::System.ReadOnlySpan<long> v4 = c4.Values;
-            int length = batch.Length;
-            var rows = new global::Golden.Adapters.AdapterEvent[length];
-            for (int i = 0; i < length; i++)
-            {
-                rows[i] = new global::Golden.Adapters.AdapterEvent() { Sku = global::Golden.Adapters.SkuAdapter.FromStorage(v0[i]), Replaces = c1.IsNull(i) ? null : (global::Golden.Adapters.Sku?)global::Golden.Adapters.SkuAdapter.FromStorage(v1[i]), Label = global::Golden.Adapters.TagAdapter.FromStorage(c2.GetString(i)!), Alias = c3.IsNull(i) ? null : global::Golden.Adapters.TagAdapter.FromStorage(c3.GetString(i)!), At = global::Golden.Adapters.UnixSeconds.FromStorage(v4[i]) };
-            }
-            return rows;
         }
 
         /// <summary>
@@ -323,8 +314,7 @@ namespace Golden.Adapters
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int32, "Int32")
                         ?? CheckFixedWidth(column, sizeof(int))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Sku", problem);
                 }
             }
@@ -337,8 +327,7 @@ namespace Golden.Adapters
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int32, "Int32")
-                        ?? CheckFixedWidth(column, sizeof(int))
-                        ;
+                        ?? CheckFixedWidth(column, sizeof(int));
                     if (problem is not null) AddError(ref errors, "Replaces", problem);
                 }
             }
@@ -352,8 +341,7 @@ namespace Golden.Adapters
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.String, "Utf8")
                         ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column)
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "Label", problem);
                 }
             }
@@ -366,8 +354,7 @@ namespace Golden.Adapters
                 {
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.String, "Utf8")
-                        ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column)
-                        ;
+                        ?? CheckOffsets((global::Apache.Arrow.BinaryArray)column);
                     if (problem is not null) AddError(ref errors, "Alias", problem);
                 }
             }
@@ -381,8 +368,7 @@ namespace Golden.Adapters
                     global::Apache.Arrow.IArrowArray column = batch.Column(index);
                     string? problem = CheckColumnShape(batch, index, column, global::Apache.Arrow.Types.ArrowTypeId.Int64, "Int64")
                         ?? CheckFixedWidth(column, sizeof(long))
-                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null)
-                        ;
+                        ?? (column.NullCount > 0 ? "is non-nullable but holds " + column.NullCount + " null value(s)" : null);
                     if (problem is not null) AddError(ref errors, "At", problem);
                 }
             }
@@ -403,7 +389,6 @@ namespace Golden.Adapters
         /// <exception cref="global::System.IO.InvalidDataException">The batch does not match.</exception>
         public static AdapterEventArrowView View(global::Apache.Arrow.RecordBatch batch)
         {
-            if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
             return new AdapterEventArrowView(batch);
         }
 
@@ -498,6 +483,8 @@ namespace Golden.Adapters
             string? problem = CheckValidity(data);
             if (problem is not null) return problem;
             if (data.Buffers.Length < 3) return "is missing its offset or value buffer";
+            // The Arrow format lets an array with no rows omit its offsets.
+            if (data.Length == 0 && data.Buffers[1].IsEmpty) return null;
             long slots = (long)data.Offset + data.Length + 1;
             if (data.Buffers[1].Length < slots * 4) return "has an offset buffer shorter than its length";
             global::System.ReadOnlySpan<int> offsets = array.ValueOffsets;
@@ -513,29 +500,29 @@ namespace Golden.Adapters
             return null;
         }
 
-        private static global::System.IO.InvalidDataException OutOfRange(int row, string field, string clrType, global::System.Exception? inner = null)
+        private static global::System.IO.InvalidDataException OutOfRange(int row, string field, string clrType)
         {
-            return new global::System.IO.InvalidDataException("Row " + row + ": the value in Arrow field '" + field + "' is outside the range of " + clrType + ".", inner);
+            return new global::System.IO.InvalidDataException("Row " + row + ": the value in Arrow field '" + field + "' is outside the range of " + clrType + ".");
         }
     }
 
     /// <summary>
     /// A validated, strongly typed view over a <c>RecordBatch</c> of <see cref="global::Golden.Adapters.AdapterEvent"/>:
     /// one Apache.Arrow array per field, resolved once, with no copy. Obtain one from
-    /// <see cref="AdapterEventArrow.View"/>. It does not own the batch.
+    /// <see cref="global::Golden.Adapters.AdapterEventArrow.View"/>. It does not own the batch.
     /// </summary>
     public sealed partial class AdapterEventArrowView
     {
         internal AdapterEventArrowView(global::Apache.Arrow.RecordBatch batch)
         {
             if (batch is null) throw new global::System.ArgumentNullException(nameof(batch));
-            int[] ordinals = AdapterEventArrow.ResolveColumns(batch);
+            int[] ordinals = global::Golden.Adapters.AdapterEventArrow.ResolveColumns(batch);
             Batch = batch;
-            Sku = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[0]);
-            Replaces = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[1]);
-            Label = (global::Apache.Arrow.StringArray)batch.Column(ordinals[2]);
-            Alias = (global::Apache.Arrow.StringArray)batch.Column(ordinals[3]);
-            At = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[4]);
+            this.Sku = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[0]);
+            this.Replaces = (global::Apache.Arrow.Int32Array)batch.Column(ordinals[1]);
+            this.Label = (global::Apache.Arrow.StringArray)batch.Column(ordinals[2]);
+            this.Alias = (global::Apache.Arrow.StringArray)batch.Column(ordinals[3]);
+            this.At = (global::Apache.Arrow.Int64Array)batch.Column(ordinals[4]);
         }
 
         /// <summary>The batch this view reads.</summary>
