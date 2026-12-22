@@ -97,9 +97,8 @@ jobs:
             --configuration Release -r linux-x64 -o ./aot-out 2>&1 | tee aot-publish.log
           test -x ./aot-out/Arrow.SourceGenerator.AotTest \
             || { echo "::error::no native executable produced"; exit 1; }
-          if grep -E 'warning IL[0-9]+' aot-publish.log | grep -q .; then
-            echo "::error::trim/AOT warnings reported during publish:"
-            grep -E 'warning IL[0-9]+' aot-publish.log
+          if grep -E 'warning IL[0-9]+' aot-publish.log; then
+            echo "::error::trim/AOT warnings reported during publish"
             exit 1
           fi
           ./aot-out/Arrow.SourceGenerator.AotTest
