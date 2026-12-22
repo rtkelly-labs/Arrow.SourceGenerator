@@ -1,0 +1,21 @@
+#nullable enable
+Arrow.SourceGenerator.ArrowColumnAttribute
+Arrow.SourceGenerator.ArrowColumnAttribute.ArrowColumnAttribute() -> void
+Arrow.SourceGenerator.ArrowColumnAttribute.ArrowColumnAttribute(string! name) -> void
+Arrow.SourceGenerator.ArrowColumnAttribute.Name.get -> string?
+Arrow.SourceGenerator.ArrowColumnAttribute.Order.get -> int
+Arrow.SourceGenerator.ArrowColumnAttribute.Order.set -> void
+Arrow.SourceGenerator.ArrowIgnoreAttribute
+Arrow.SourceGenerator.ArrowIgnoreAttribute.ArrowIgnoreAttribute() -> void
+Arrow.SourceGenerator.ArrowSerializableAttribute
+Arrow.SourceGenerator.ArrowSerializableAttribute.ArrowSerializableAttribute() -> void
+Arrow.SourceGenerator.ArrowDecimalAttribute
+Arrow.SourceGenerator.ArrowDecimalAttribute.ArrowDecimalAttribute(int precision, int scale) -> void
+Arrow.SourceGenerator.ArrowDecimalAttribute.Precision.get -> int
+Arrow.SourceGenerator.ArrowDecimalAttribute.Scale.get -> int
+Arrow.SourceGenerator.ArrowAdapterAttribute
+Arrow.SourceGenerator.ArrowAdapterAttribute.AdapterType.get -> System.Type!
+Arrow.SourceGenerator.ArrowAdapterAttribute.ArrowAdapterAttribute(System.Type! adapterType) -> void
+Arrow.SourceGenerator.ArrowTypeAdapterAttribute
+Arrow.SourceGenerator.ArrowTypeAdapterAttribute.AdapterType.get -> System.Type!
+Arrow.SourceGenerator.ArrowTypeAdapterAttribute.ArrowTypeAdapterAttribute(System.Type! adapterType) -> void

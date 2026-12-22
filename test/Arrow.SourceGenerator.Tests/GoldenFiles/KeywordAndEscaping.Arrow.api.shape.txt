@@ -1,0 +1,2 @@
+# generated API shape summary
+TYPES=2 MEMBERS=11 PARAMETERS=6
