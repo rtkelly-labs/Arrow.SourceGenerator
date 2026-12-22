@@ -84,11 +84,19 @@ public sealed class GeneratedApiSurfaceTests
     [Fact]
     public void RenderingIsIndependentOfDeclarationOrder()
     {
-        const string forwards = "namespace N { public class A { public int X; public int Y; } }";
-        const string backwards = "namespace N { public class A { public int Y; public int X; } }";
+        const string forwards =
+            "namespace N { public class A { public int X => 1; public int Y => 1; } }";
+        const string backwards =
+            "namespace N { public class A { public int Y => 1; public int X => 1; } }";
 
         GeneratedApiSurface
             .CreateBaseline(forwards)
             .ShouldBe(GeneratedApiSurface.CreateBaseline(backwards));
     }
+
+    [Fact]
+    public void AVisibleMemberWithNoBaselineFormFailsInsteadOfGoingUnrecorded() =>
+        Should.Throw<NotSupportedException>(() =>
+            GeneratedApiSurface.CreateBaseline("public class A { public int Field; }")
+        );
 }

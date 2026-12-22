@@ -24,6 +24,4 @@ internal sealed record LocationInfo(string FilePath, TextSpan Span, LinePosition
             location.GetLineSpan().Span
         );
     }
-
-    public static LocationInfo? From(SyntaxNode? node) => From(node?.GetLocation());
 }
