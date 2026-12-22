@@ -50,6 +50,13 @@ internal static class ArrowTypes
             ? $"{Arrow}.Arrays.FixedSizeBinaryArray"
             : $"{Arrow}.{BaseName(leaf)}Array";
 
+    /// <summary>
+    /// The field's validated column, given <c>batch</c> and the <c>ordinals</c> that the generated
+    /// <c>ResolveColumns</c> returned for it.
+    /// </summary>
+    public static string ResolvedColumn(FieldPlan field) =>
+        $"({ArrayClass(field.Leaf)})batch.Column(ordinals[{field.Ordinal}])";
+
     /// <summary>Human-readable Arrow type for messages, e.g. <c>Decimal128(38, 18)</c>.</summary>
     public static string Describe(ArrowLeafPlan leaf) =>
         leaf.Kind switch

@@ -70,6 +70,8 @@ internal static class ArrowEmitter
             SchemaEmitter.Emit(writer, plan);
             writer.Line();
             ToRecordBatchEmitter.Emit(writer, plan);
+            writer.Line();
+            FromRecordBatchEmitter.Emit(writer, plan);
             HelperEmitter.Emit(writer, plan);
         }
     }
